@@ -2,6 +2,7 @@
 	path = llama-swap
 	url = https://github.com/mostlygeek/llama-swap.git
 	shallow = true
+	ignore = untracked
 [submodule "llama.cpp"]
 	path = llama.cpp
 	url = https://github.com/ggml-org/llama.cpp.git
