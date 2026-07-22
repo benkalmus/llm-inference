@@ -234,18 +234,6 @@ models:
       - "opencode"
       - "default"
     ttl: 600
-
-  "qwen-27b":
-    cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
-      --port ${PORT} --host 127.0.0.1
-      -m /data/shared/llm-models/Qwen3.6-27B-UD-Q4_K_XL.gguf
-      -ngl 99 --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
-      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
-      --repeat-penalty 1.0
-    proxy: http://127.0.0.1:${PORT}
-    ttl: 600
 ```
 
 Start:
@@ -277,23 +265,30 @@ journalctl --user -u llama-swap.service -f
 
 ```jsonc
 {
-  "provider": "llama-cpp",
   "llama-cpp": {
-    "model": "qwen-35b-moe",
-    "apiBase": "http://localhost:9900/v1",
-    "apiKey": "noop"
+    "api": "http://cachyos.local:9900/v1",
+    "options": {
+      "apiKey": "noop",
+      "baseURL": "http://cachyos.local:9900/v1"
+    },
+    "models": {
+      "qwen-35b-moe": {
+        "name": "Qwen 3.6 35B MoE",
+        "limit": {
+          "context": 131072,
+          "output": 32768
+        }
+      },
+      "qwen-27b": {
+        "name": "Qwen 3.6 27B",
+        "limit": {
+          "context": 131072,
+          "output": 32768
+        }
+      }
+    }
   }
 }
 ```
 
 Switch to the 27B dense model by changing `"model"` to `"qwen-27b"`.
-
-### Useful aliases
-
-Add to `~/.bashrc` or `~/.zshrc`:
-
-```sh
-alias llama-update='cd /home/benkalmus/repos/llm-inference/llama.cpp && git pull && mkdir -p build && cd build && cmake .. -DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1100 && make -j$(nproc)'
-alias llama-server-start='/home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf -ngl 99 --port 9901 --host 127.0.0.1 --cache-type-k q8_0 --cache-type-v q8_0'
-alias llama-swap-start='/home/benkalmus/repos/llm-inference/llama-swap/llama-swap -config /home/benkalmus/repos/llm-inference/configs/llama-swap.yml -listen 0.0.0.0:9900'
-```
