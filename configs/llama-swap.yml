@@ -3,6 +3,9 @@
 # set listen address with -listen flag (e.g., -listen 0.0.0.0:9900)
 healthCheckTimeout: 60
 
+macros:
+  "ctx-size": 65536
+
 models:
   # ---------------------------------------------------------------
   # Qwen3.6-35B-A3B (MoE, 3B active) - 17 GB IQ4_XS
@@ -18,6 +21,7 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf
       -ngl 99
+      --ctx-size ${ctx-size}
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
@@ -42,6 +46,7 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-27B-UD-Q4_K_XL.gguf
       -ngl 99
+      --ctx-size ${ctx-size}
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
@@ -52,12 +57,13 @@ models:
     ttl: 600
 
   # https://huggingface.co/DavidAU/Qwen3.6-27B-Fable-Fusion-711-Uncensored-Heretic-NM-DAU-NEO-MAX-MTP-GGUF
-  "qwen-3.6-heretic":
+  "qwen-3.6-27b-heretic":
     cmd: >
       /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-Q4_K_S.gguf
       -ngl 99
+      --ctx-size ${ctx-size}
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
       --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0
