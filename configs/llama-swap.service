@@ -1,0 +1,19 @@
+[Unit]
+Description=llama-swap — multi-model proxy for local LLM inference
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=%h/repos/llm-inference/llama-swap/llama-swap \
+  -config %h/repos/llm-inference/configs/llama-swap.yml \
+  -listen 0.0.0.0:9900
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
