@@ -4,7 +4,8 @@
 healthCheckTimeout: 60
 
 macros:
-  "ctx-size": 65536
+  "ctx-size": 85000
+  "ctx-size-moe": 45000
 
 models:
   # ---------------------------------------------------------------
@@ -21,7 +22,7 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf
       -ngl 99
-      --ctx-size ${ctx-size}
+      --ctx-size ${ctx-size-moe}
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
