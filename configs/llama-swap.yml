@@ -75,3 +75,22 @@ models:
       # ALIASES MUST BE UNIQUE
       - "heretic"
     ttl: 600
+
+  # ---------------------------------------------------------------
+  # Qwen3.6-27B-Abliterated-Gaston-MTP - Q4_K_M, ~16GB
+  # Abliterated (uncensored) Qwen3.6-27B with Multi-Token-Prediction.
+  # https://huggingface.co/gaston-parravicini/Qwen3.6-27B-Abliterated-MTP-GGUF
+  # ---------------------------------------------------------------
+  "qwen-3.6-27b-abliterated":
+    cmd: >
+      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      --port ${PORT} --host 127.0.0.1
+      -m /data/shared/llm-models/Qwen3.6-27B-abliterated-Gaston-MTP-Q4_K_M.gguf
+      -ngl 99
+      --ctx-size ${ctx-size}
+      --cache-type-k q8_0 --cache-type-v q8_0
+      --flash-attn on
+      --temp 1.0 --top-k 40 --top-p 0.95
+      --repeat-penalty 1.1
+    proxy: http://127.0.0.1:${PORT}
+    ttl: 600
