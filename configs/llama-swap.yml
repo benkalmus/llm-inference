@@ -2,6 +2,7 @@
 # proxies to per-model llama-server instances
 # set listen address with -listen flag (e.g., -listen 0.0.0.0:9900)
 healthCheckTimeout: 60
+globalTTL: 600
 
 macros:
   "ctx-size": 85000
@@ -31,7 +32,6 @@ models:
     aliases:
       - "opencode"
       - "default"
-    ttl: 600
 
   # ---------------------------------------------------------------
   # Qwen3.6-27B (dense) - Q4_K_XL, ~15 GB
@@ -55,7 +55,6 @@ models:
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "complex"
-    ttl: 600
 
   # https://huggingface.co/DavidAU/Qwen3.6-27B-Fable-Fusion-711-Uncensored-Heretic-NM-DAU-NEO-MAX-MTP-GGUF
   "qwen-3.6-27b-heretic":
@@ -74,7 +73,6 @@ models:
     aliases:
       # ALIASES MUST BE UNIQUE
       - "heretic"
-    ttl: 600
 
   # ---------------------------------------------------------------
   # Qwen3.6-27B-Abliterated-Gaston-MTP - Q4_K_M, ~16GB
@@ -93,4 +91,20 @@ models:
       --temp 1.0 --top-k 40 --top-p 0.95
       --repeat-penalty 1.1
     proxy: http://127.0.0.1:${PORT}
-    ttl: 600
+
+  # ---------------------------------------------------------------
+  # deepreinforce-ai_Ornith-1.0-35B-GGUF
+  # https://huggingface.co/bartowski/deepreinforce-ai_Ornith-1.0-35B-GGUF
+  # ---------------------------------------------------------------
+  "ornith-1.0":
+    cmd: >
+      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      --port ${PORT} --host 127.0.0.1
+      -m /data/shared/llm-models/deepreinforce-ai_Ornith-1.0-35B-Q4_K_M.gguf
+      -ngl 99
+      --ctx-size ${ctx-size}
+      --cache-type-k q8_0 --cache-type-v q8_0
+      --flash-attn on
+      --temp 0.8 --top-k 40 --top-p 0.95
+      --repeat-penalty 1.1
+    proxy: http://127.0.0.1:${PORT}
