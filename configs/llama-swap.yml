@@ -5,8 +5,8 @@ healthCheckTimeout: 60
 globalTTL: 600
 
 macros:
-  "ctx-size": 85000
-  "ctx-size-moe": 45000
+  "ctx-size": 95000
+  "ctx-size-moe": 93000
 
 models:
   # ---------------------------------------------------------------
@@ -34,6 +34,27 @@ models:
       - "default"
 
   # ---------------------------------------------------------------
+  # Qwen3.6-35B-A3B (MoE, 3B active) MTP
+  # Fast coding model. Targets: coding/think mode.
+  # Source: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF?show_file_info=Qwen3.6-35B-A3B-UD-Q4_K_S.gguf
+  # Recommended params (thinking mode, precise coding):
+  #   temp=0.6, top_p=0.95, top_k=20, min_p=0.0,
+  #   presence_penalty=0.0, repetition_penalty=1.0
+  # ---------------------------------------------------------------
+  "qwen-3.6-35b-q4-mtp":
+    cmd: >
+      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      --port ${PORT} --host 127.0.0.1
+      -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-Q4_K_S.gguf
+      -ngl 99
+      --ctx-size ${ctx-size-moe}
+      --cache-type-k q8_0 --cache-type-v q8_0
+      --flash-attn on
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
+      --repeat-penalty 1.0
+    proxy: http://127.0.0.1:${PORT}
+
+  # ---------------------------------------------------------------
   # Qwen3.6-27B (dense) - Q4_K_XL, ~15 GB
   # More capable but slower than the MoE. Targets: complex tasks.
   # Source: https://huggingface.co/unsloth/Qwen3.6-27B-GGUF
@@ -57,17 +78,17 @@ models:
       - "complex"
 
   # https://huggingface.co/DavidAU/Qwen3.6-27B-Fable-Fusion-711-Uncensored-Heretic-NM-DAU-NEO-MAX-MTP-GGUF
-  "qwen-3.6-27b-heretic":
+  "qwen-3.6-27b-fable":
     cmd: >
       /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
       --port ${PORT} --host 127.0.0.1
-      -m /data/shared/llm-models/Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-Q4_K_S.gguf
+      -m /data/shared/llm-models/Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-MTP-Q4_K_M.gguf
       -ngl 99
       --ctx-size ${ctx-size}
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
-      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0
-      --presence_penalty 1.0
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
+      --presence_penalty 0.1
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
@@ -102,7 +123,7 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/deepreinforce-ai_Ornith-1.0-35B-Q4_K_M.gguf
       -ngl 99
-      --ctx-size ${ctx-size}
+      --ctx-size 95000
       --cache-type-k q8_0 --cache-type-v q8_0
       --flash-attn on
       --temp 0.8 --top-k 40 --top-p 0.95
