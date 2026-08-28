@@ -1,12 +1,31 @@
 # llama-swap config for opencode coding
 # proxies to per-model llama-server instances
 # set listen address with -listen flag (e.g., -listen 0.0.0.0:9900)
+#
+# PROMPT CACHING
+# opencode re-sends the full ~90k-token conversation on every turn. Without
+# KV cache reuse llama-server re-processes it all from scratch -> 2-3 min first
+# token. Flags:
+#   --cache-reuse N   : enable KV shifting so cached chunks are reused even
+#                       when the context is not a pure prefix (tool-call/edit).
+#   --cache-ram MiB   : host RAM pool for persisted prompt caches (default
+#                       8192). Larger = more warm contexts stay cached.
+#   --parallel N      : slots; >= 2 so opencode hits a warm slot.
+#   --swa-full        : only on qwen-3.8-27b-q4 (SWA model, else full reprocess).
+# SCALING cache-ram: ~ (#cached contexts) x (avg ctx tokens) x (KV bytes/token).
+# Raising ctx-size scales it linearly. Budget: 24 GB VRAM (-ngl 99) + 32 GB RAM,
+# keep cache-ram under ~24 GiB for OS/CPU headroom.
 healthCheckTimeout: 60
 globalTTL: 600
 
 macros:
   "ctx-size": 95000
   "ctx-size-moe": 93000
+  # Shared flags for every model (${...} macro).
+  # --jinja: native chat template, needed for tool calling + Qwen thinking.
+  # --ctx-checkpoints 32 (default): rollback points for edits/resends; each
+  #   consumes host RAM from cache-ram, so raise only if edits feel slow.
+  "base-flags": "--jinja --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --cache-reuse 256 --cache-ram 16384 --parallel 4 --ctx-checkpoints 32"
 
 models:
   # ---------------------------------------------------------------
@@ -24,8 +43,7 @@ models:
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf
       -ngl 99
       --ctx-size ${ctx-size-moe}
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      ${base-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
@@ -48,8 +66,7 @@ models:
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-Q4_K_S.gguf
       -ngl 99
       --ctx-size ${ctx-size-moe}
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      ${base-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
@@ -69,8 +86,7 @@ models:
       -m /data/shared/llm-models/Qwen3.6-27B-UD-Q4_K_XL.gguf
       -ngl 99
       --ctx-size ${ctx-size}
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      ${base-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
@@ -85,8 +101,7 @@ models:
       -m /data/shared/llm-models/Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-MTP-Q4_K_M.gguf
       -ngl 99
       --ctx-size ${ctx-size}
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      ${base-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --presence_penalty 0.1
       --repeat-penalty 1.0
@@ -107,8 +122,7 @@ models:
       -m /data/shared/llm-models/Qwen3.6-27B-abliterated-Gaston-MTP-Q4_K_M.gguf
       -ngl 99
       --ctx-size ${ctx-size}
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      ${base-flags}
       --temp 1.0 --top-k 40 --top-p 0.95
       --repeat-penalty 1.1
     proxy: http://127.0.0.1:${PORT}
@@ -123,9 +137,8 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/deepreinforce-ai_Ornith-1.0-35B-Q4_K_M.gguf
       -ngl 99
-      --ctx-size 95000
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
+      --ctx-size ${ctx-size}
+      ${base-flags}
       --temp 0.8 --top-k 40 --top-p 0.95
       --repeat-penalty 1.1
     proxy: http://127.0.0.1:${PORT}
@@ -140,9 +153,9 @@ models:
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.8-27B-UD-Q4_K_M.gguf
       -ngl 99
-      --ctx-size 95000
-      --cache-type-k q8_0 --cache-type-v q8_0
-      --flash-attn on
-      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0
+      --ctx-size ${ctx-size}
+      ${base-flags} 
+      --swa-full
+      --temp 0.9 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0 --presence_penalty 0.0
     proxy: http://127.0.0.1:${PORT}
