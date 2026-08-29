@@ -2,29 +2,35 @@
 # proxies to per-model llama-server instances
 # set listen address with -listen flag (e.g., -listen 0.0.0.0:9900)
 #
-# PROMPT CACHING
-# opencode re-sends the full ~90k-token conversation on every turn. Without
-# KV cache reuse llama-server re-processes it all from scratch -> 2-3 min first
-# token. Flags:
-#   --cache-reuse N   : enable KV shifting so cached chunks are reused even
-#                       when the context is not a pure prefix (tool-call/edit).
-#   --cache-ram MiB   : host RAM pool for persisted prompt caches (default
-#                       8192). Larger = more warm contexts stay cached.
-#   --swa-full        : in base-flags for all (no-op on non-SWA models).
-# SCALING cache-ram: ~ (#cached contexts) x (avg ctx tokens) x (KV bytes/token).
-# Raising ctx-size scales it linearly. Budget: 24 GB VRAM (-ngl 99) + 32 GB RAM,
-# keep cache-ram under ~24 GiB for OS/CPU headroom.
+# PROMPT CACHING + VRAM (24 GB card)
+# - opencode resends the whole conversation each turn; only the divergent tail is re-processed. Keep prompts append-only.
+# - qwen35-family: no --cache-reuse, exact prefix only; breaks on agent switches and compaction.
+# - --reasoning-preserve + opencode reasoningField keep <think> in the prompt: thinking mode no longer busts the cache.
+# - KV/token: dense 27B q8_0 ~150 KB / q4_0 ~75 KB; MoE q8_0 ~46 KB / q4_0 ~23 KB
+# - Fit: dense q4_0 @ 60k ctx, MoE @ 75k; quantized KV needs attention rotation
+#   (default on; never LLAMA_ATTN_ROT_DISABLE=1)
+# - Over ~23 GB total -> KV silently splits to host RAM, PCIe collapse.
+#   Spill? Lower ctx-size or weight quant first.
 healthCheckTimeout: 60
 globalTTL: 600
 
 macros:
-  "ctx-size": 95000
-  "ctx-size-moe": 93000
+  "ctx-size": 65000
+  "ctx-size-moe": 75000
   # Shared flags for every model (${...} macro).
   # --jinja: native chat template, needed for tool calling + Qwen thinking.
   # --ctx-checkpoints 32 (default): rollback points for edits/resends; each consumes host RAM from cache-ram, so raise only if edits feel slow.
   # -ngl 99 (set per model below): layers offloaded to GPU. Takes a layer count, 99 = "all layers" (models have ~64, any value at/above that offloads everything). Lower it to share the model across GPU/CPU if VRAM runs short (slower).
-  "base-flags": "-ngl 99 --jinja --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --cache-reuse 256 --cache-ram 16384 --ctx-checkpoints 32 --swa-full"
+  "base-flags": "-ngl 99 --swa-full --jinja --flash-attn on --reasoning-preserve --cache-ram 16384 --ctx-checkpoints 32"
+  # - KV cache quant per model VRAM budget (see header); rotation keeps q4_0 accurate
+  "kv-q8": "--cache-type-k q8_0 --cache-type-v q8_0"
+  "kv-q4": "--cache-type-k q4_0 --cache-type-v q4_0"
+  # - Two builds exist because gfx1100 has two fast backends: Vulkan (RADV) and
+  #   HIP (ROCm + rocWMMA). Vulkan wins on this card: pp8192 +46-89%, tg +13-30%,
+  #   prefill flat at long ctx (HIP decays past 2k) and immune to ROCm
+  #   quantized-KV graph quirks. HIP kept as fallback. (llama-bench Aug 2026)
+  "vulkan-server": "/home/benkalmus/repos/llm-inference/llama.cpp/build-vulkan/bin/llama-server"
+  "hip-server": "/home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server"
   # MTP models: use the Multi-Token-Prediction head for speculative decoding.
   # Faster token generation (no TTFT change). Only for GGUFs built with MTP.
   "mtp-flags": "--spec-type draft-mtp --spec-draft-n-max 2"
@@ -33,6 +39,7 @@ models:
   # ---------------------------------------------------------------
   # Qwen3.6-35B-A3B (MoE, 3B active) - 17 GB IQ4_XS
   # Fast coding model. Targets: coding/think mode.
+  # VRAM: 17 GB weights + 3.4 GB KV (q8_0, 75k) + buffers ~ 22 GB. Fits.
   # Source: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF
   # Recommended params (thinking mode, precise coding):
   #   temp=0.6, top_p=0.95, top_k=20, min_p=0.0,
@@ -40,11 +47,12 @@ models:
   # ---------------------------------------------------------------
   "qwen-3.6-35b-a3b":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf
       --ctx-size ${ctx-size-moe}
       ${base-flags}
+      ${kv-q8}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
@@ -53,8 +61,10 @@ models:
       - "default"
 
   # ---------------------------------------------------------------
-  # Qwen3.6-35B-A3B (MoE, 3B active) MTP
+  # Qwen3.6-35B-A3B (MoE, 3B active) MTP - 20 GB Q4_K_S
   # Fast coding model. Targets: coding/think mode.
+  # VRAM: 20 GB weights + 1.7 GB KV (q4_0, 75k) + buffers ~ 23 GB. Fits.
+  # (q8_0 KV at 75k was ~24.9 GB total -> spilled to host RAM.)
   # Source: https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF?show_file_info=Qwen3.6-35B-A3B-UD-Q4_K_S.gguf
   # Recommended params (thinking mode, precise coding):
   #   temp=0.6, top_p=0.95, top_k=20, min_p=0.0,
@@ -62,19 +72,22 @@ models:
   # ---------------------------------------------------------------
   "qwen-3.6-35b-q4-mtp":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-35B-A3B-UD-Q4_K_S.gguf
       --ctx-size ${ctx-size-moe}
       ${base-flags}
+      ${kv-q4}
       ${mtp-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
 
   # ---------------------------------------------------------------
-  # Qwen3.6-27B (dense) - Q4_K_XL, ~15 GB
+  # Qwen3.6-27B (dense) - Q4_K_XL, ~17 GB
   # More capable but slower than the MoE. Targets: complex tasks.
+  # VRAM: 17 GB weights + 4.4 GB KV (q4_0, 60k) + buffers ~ 23 GB. Fits.
+  # (q8_0 KV at 85k was ~12.7 GB -> total ~31 GB -> spilled to host RAM.)
   # Source: https://huggingface.co/unsloth/Qwen3.6-27B-GGUF
   # Recommended params (thinking mode, precise coding):
   #   temp=0.6, top_p=0.95, top_k=20, min_p=0.0,
@@ -82,11 +95,12 @@ models:
   # ---------------------------------------------------------------
   "qwen-3.6-27b":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-27B-UD-Q4_K_XL.gguf
       --ctx-size ${ctx-size}
       ${base-flags}
+      ${kv-q4}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
@@ -94,13 +108,16 @@ models:
       - "complex"
 
   # https://huggingface.co/DavidAU/Qwen3.6-27B-Fable-Fusion-711-Uncensored-Heretic-NM-DAU-NEO-MAX-MTP-GGUF
+  # VRAM: 18 GB weights (incl. MTP head) + 4.4 GB KV (q4_0, 60k) + buffers
+  # ~ 24 GB. Tightest dense entry; if it spills, drop ctx to 49152 first.
   "qwen-3.6-27b-fable":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-27B-Fable-Fus-711-UnHeretic-NM-DAU-NEO-MAX-NEO-MTP-Q4_K_M.gguf
       --ctx-size ${ctx-size}
       ${base-flags}
+      ${kv-q4}
       ${mtp-flags}
       --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
       --presence_penalty 0.1
@@ -111,48 +128,57 @@ models:
       - "heretic"
 
   # ---------------------------------------------------------------
-  # Qwen3.6-27B-Abliterated-Gaston-MTP - Q4_K_M, ~16GB
+  # Qwen3.6-27B-Abliterated-Gaston-MTP - Q4_K_M, ~16 GB
   # Abliterated (uncensored) Qwen3.6-27B with Multi-Token-Prediction.
+  # VRAM: 16 GB weights + 4.4 GB KV (q4_0, 60k) + buffers ~ 22 GB. Fits.
   # https://huggingface.co/gaston-parravicini/Qwen3.6-27B-Abliterated-MTP-GGUF
   # ---------------------------------------------------------------
   "qwen-3.6-27b-abliterated":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.6-27B-abliterated-Gaston-MTP-Q4_K_M.gguf
       --ctx-size ${ctx-size}
       ${base-flags}
+      ${kv-q4}
       ${mtp-flags}
       --temp 1.0 --top-k 40 --top-p 0.95
       --repeat-penalty 1.1
     proxy: http://127.0.0.1:${PORT}
 
   # ---------------------------------------------------------------
-  # deepreinforce-ai_Ornith-1.0-35B-GGUF
+  # deepreinforce-ai_Ornith-1.0-35B-GGUF - Q4_K_M, ~20 GB (MoE!)
+  # qwen35moe arch: tiny KV (2 KV heads), q4_0 -> 1.4 GB at 60k.
+  # VRAM: 20 GB weights + 1.4 GB KV + buffers ~ 23 GB. Fits.
   # https://huggingface.co/bartowski/deepreinforce-ai_Ornith-1.0-35B-GGUF
   # ---------------------------------------------------------------
   "ornith-1.0":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/deepreinforce-ai_Ornith-1.0-35B-Q4_K_M.gguf
       --ctx-size ${ctx-size}
       ${base-flags}
+      ${kv-q4}
       --temp 0.8 --top-k 40 --top-p 0.95
       --repeat-penalty 1.1
     proxy: http://127.0.0.1:${PORT}
 
   # ---------------------------------------------------------------
-  # Qwen 3.8 27B
-  # https://huggingface.co/unsloth/Qwen3.8-27B-GGUF
+  # Qwen3.8-27B (dense) - Q4_K_M, ~16 GB
+  # VRAM: 16 GB weights + 4.5 GB KV (q4_0, 60k) + buffers ~ 22 GB. Fits.
+  # Source: https://huggingface.co/unsloth/Qwen3.8-27B-GGUF
+  # Recommended params: temp=0.9, top_k=20, top_p=0.95, min_p=0.0,
+  #   presence_penalty=0.0, repetition_penalty=1.0
   # ---------------------------------------------------------------
   "qwen-3.8-27b-q4":
     cmd: >
-      /home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server
+      ${vulkan-server}
       --port ${PORT} --host 127.0.0.1
       -m /data/shared/llm-models/Qwen3.8-27B-UD-Q4_K_M.gguf
       --ctx-size ${ctx-size}
       ${base-flags}
+      ${kv-q4}
       --temp 0.9 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0 --presence_penalty 0.0
     proxy: http://127.0.0.1:${PORT}
