@@ -15,8 +15,8 @@ healthCheckTimeout: 60
 globalTTL: 600
 
 macros:
-  "ctx-size": 65000
-  "ctx-size-moe": 75000
+  "ctx-size": 90000
+  "ctx-size-moe": 90000
   # Shared flags for every model (${...} macro).
   # --jinja: native chat template, needed for tool calling + Qwen thinking.
   # --ctx-checkpoints 32 (default): rollback points for edits/resends; each consumes host RAM from cache-ram, so raise only if edits feel slow.
