@@ -11,7 +11,7 @@
 #   (default on; never LLAMA_ATTN_ROT_DISABLE=1)
 # - Over ~23 GB total -> KV silently splits to host RAM, PCIe collapse.
 #   Spill? Lower ctx-size or weight quant first.
-healthCheckTimeout: 60
+healthCheckTimeout: 300 # vLLM cold start needs minutes
 globalTTL: 600
 
 macros:
@@ -181,4 +181,30 @@ models:
       ${kv-q4}
       --temp 0.9 --top-k 20 --top-p 0.95 --min-p 0.0
       --repeat-penalty 1.0 --presence_penalty 0.0
+    proxy: http://127.0.0.1:${PORT}
+
+  # ---------------------------------------------------------------
+  # Qwen3.8-27B via vLLM (portable lemonade gfx110X build)
+  # W4A16 GPTQ compressed-tensors checkpoint, MTP speculative decoding,
+  # working prefix caching (the point: llama.cpp re-prefills the whole
+  # prompt every turn for this hybrid model, vLLM reuses it).
+  # Source: https://huggingface.co/pearsonkyle/Qwen3.8-27B-GPTQ-W4A16
+  # Cold start: minutes (torch compile + graph capture). Don't panic.
+  # ---------------------------------------------------------------
+  "qwen-3.8-27b-vllm":
+    env:
+      - "HF_HOME=/data/shared/hf-cache"
+    cmd: >
+      /home/benkalmus/repos/vllm-inference/portable/bin/vllm-server
+      --model /data/shared/llm-models/vllm/Qwen3.8-27B-GPTQ-W4A16
+      --served-model-name qwen-3.8-27b-vllm
+      --port ${PORT}
+      --max-model-len ${ctx-size}
+      --gpu-memory-utilization 0.92
+      --kv-cache-dtype fp8
+      --enable-prefix-caching
+      --enable-chunked-prefill
+      --reasoning-parser qwen3
+      --enable-auto-tool-choice --tool-call-parser qwen3_coder
+      --speculative-config '{"method":"mtp","num_speculative_tokens":2}'
     proxy: http://127.0.0.1:${PORT}
