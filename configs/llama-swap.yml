@@ -17,6 +17,9 @@ globalTTL: 600
 macros:
   "ctx-size": 90000
   "ctx-size-moe": 90000
+  "ctx-size-long": 393216
+  "strata-py": "/mnt/ct-nvme/strata/local-share/terminal/current/python/bin/python3.12"
+  "strata-server": "/mnt/ct-nvme/strata/local-share/terminal/current/serve/server.py"
   # Shared flags for every model (${...} macro).
   # --jinja: native chat template, needed for tool calling + Qwen thinking.
   # --ctx-checkpoints 32 (default): rollback points for edits/resends; each consumes host RAM from cache-ram, so raise only if edits feel slow.
@@ -31,6 +34,8 @@ macros:
   #   quantized-KV graph quirks. HIP kept as fallback. (llama-bench Aug 2026)
   "vulkan-server": "/home/benkalmus/repos/llm-inference/llama.cpp/build-vulkan/bin/llama-server"
   "hip-server": "/home/benkalmus/repos/llm-inference/llama.cpp/build/bin/llama-server"
+  "vulkan-server-master": "/mnt/ct-nvme/llm-builds/build-vulkan/bin/llama-server"
+  "hip-server-master": "/mnt/ct-nvme/llm-builds/build-hip/bin/llama-server"
   # MTP models: use the Multi-Token-Prediction head for speculative decoding.
   # Faster token generation (no TTFT change). Only for GGUFs built with MTP.
   "mtp-flags": "--spec-type draft-mtp --spec-draft-n-max 2"
@@ -208,3 +213,118 @@ models:
       --enable-auto-tool-choice --tool-call-parser qwen3_coder
       --speculative-config '{"method":"mtp","num_speculative_tokens":2}'
     proxy: http://127.0.0.1:${PORT}
+
+  # ---------------------------------------------------------------
+  # Qwen4-35B-A3B-Unbound v1.1 (llama.cpp Vulkan) - RCO-IQ3_S (15.47 GiB) + shared IQ4_NL PLE
+  # 393,216 (384K) context: ~14.45 GiB weights + ~2.64 GiB q4_0 KV + ~1.40 GiB MTP/buf + ~1.5 GiB desktop ~ 20.0 GiB VRAM.
+  # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF
+  # ---------------------------------------------------------------
+  "qwen4-unbound-llamacpp":
+    cmd: >
+      ${vulkan-server-master}
+      --port ${PORT} --host 127.0.0.1
+      -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
+      --ple /mnt/ct-nvme/llm-models/qwen4-unbound-strata/Qwen4-35B-A3B-PLE-Q4.gguf
+      --mmproj /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/mmproj-BF16.gguf
+      --ctx-size ${ctx-size-long}
+      -ngl 99 --swa-full --jinja --flash-attn on --reasoning-preserve
+      --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU
+      --cache-ram 8192 --ctx-checkpoints 32
+      ${kv-q4}
+      ${mtp-flags}
+      --temp 0.7 --top-k 20 --top-p 0.95 --min-p 0.0
+      --repeat-penalty 1.0
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "qwen4-llamacpp"
+
+  # ---------------------------------------------------------------
+  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP strata-q4-lite) - Balanced (22.64 GB) + PLE-Q4 + MTP
+  # 393,216 (384K) context with int8 elastic KV and OpenCode cache protection.
+  # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-Strata
+  # ---------------------------------------------------------------
+  "qwen4-unbound-strata":
+    cmd: >
+      ${strata-py} ${strata-server}
+      --engine strata
+      --config /mnt/ct-nvme/strata/config/llama-swap-qwen4-unbound.json
+      --port ${PORT} --host 127.0.0.1
+      --no-api-key
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "qwen4-strata"
+
+  # ---------------------------------------------------------------
+  # Inkling 2 Mini (llama.cpp Vulkan) - GSQ-RCO-IQ3_S (10.50 GB) + dspark Q8_0
+  # 393,216 (384K) context: ~9.78 GiB weights + ~6.17 GiB q8_0 KV + ~1.35 GiB dspark/buf ~ 17.30 GiB VRAM.
+  # Source: https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF
+  # ---------------------------------------------------------------
+  "inkling-mini-llamacpp":
+    cmd: >
+      ${vulkan-server-master}
+      --port ${PORT} --host 127.0.0.1
+      -m /mnt/ct-nvme/llm-models/inkling-mini-gguf/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf
+      -md /mnt/ct-nvme/llm-models/inkling-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf
+      --mmproj /mnt/ct-nvme/llm-models/inkling-mini-gguf/mmproj-Inkling-2-Mini-BF16.gguf
+      --ctx-size ${ctx-size-long}
+      -ngl 99 -ngld 99 --jinja --flash-attn on --reasoning-preserve
+      --cache-ram 8192 --ctx-checkpoints 32
+      ${kv-q8}
+      --spec-type draft-dspark --spec-draft-n-max 3
+      --temp 1.0 --top-k 64 --repeat-penalty 1.0
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "inkling-llamacpp"
+
+  # ---------------------------------------------------------------
+  # Tess-4.5-26B-A3B (Inkling 2 Mini agentic coding SFT) - IQ4_XS (15.73 GB) + DSpark + mmproj
+  # 262,144 (256K) context: the model's trained limit. ~15.73 GiB weights + ~2.1 GiB q4_0 KV.
+  # Source: https://huggingface.co/Xylolabs/Tess-4.5-26B-A3B-GGUF
+  # ---------------------------------------------------------------
+  "tess-4.5-llamacpp":
+    cmd: >
+      ${vulkan-server-master}
+      --port ${PORT} --host 127.0.0.1
+      -m /mnt/ct-nvme/llm-models/tess-4.5-gguf/Tess-4.5-26B-A3B-IQ4_XS.gguf
+      -md /mnt/ct-nvme/llm-models/inkling-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf
+      --mmproj /mnt/ct-nvme/llm-models/tess-4.5-gguf/mmproj-Tess-4.5-26B-A3B-Q8_0.gguf
+      --ctx-size 262144
+      -ngl 99 -ngld 99 --jinja --flash-attn on --reasoning-preserve
+      --cache-ram 8192 --ctx-checkpoints 32
+      ${kv-q4}
+      --spec-type draft-dspark --spec-draft-n-max 7
+      --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 --repeat-penalty 1.0
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "tess-llamacpp"
+
+  # ---------------------------------------------------------------
+  # Tess-4.5-26B-A3B (Strata HIP inkling2) - IQ4_XS + Vision-v2, 256K trained context
+  # Custom build of Inkling-2-Mini SQ-15; run config generated by Strata launch.
+  # ---------------------------------------------------------------
+  "tess-4.5-strata":
+    cmd: >
+      ${strata-py} ${strata-server}
+      --engine strata
+      --config /mnt/ct-nvme/strata/config/llama-swap-tess-4.5.json
+      --port ${PORT} --host 127.0.0.1
+      --no-api-key
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "tess-strata"
+
+  # ---------------------------------------------------------------
+  # Inkling 2 Mini (Strata HIP strata-inkling) - SQ-20 (19.35 GB, 100% lossless) + DFlash2
+  # 393,216 (384K) context: 18.04 GiB weights + 1.00 GiB GPU KV window (rest in host RAM) + 1.81 GiB DFlash2.
+  # Source: https://huggingface.co/strata-engine/Inkling-2-Mini-Strata
+  # ---------------------------------------------------------------
+  "inkling-mini-strata":
+    cmd: >
+      ${strata-py} ${strata-server}
+      --engine strata
+      --config /mnt/ct-nvme/strata/config/llama-swap-inkling-mini.json
+      --port ${PORT} --host 127.0.0.1
+      --no-api-key
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "inkling-strata"
