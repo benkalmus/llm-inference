@@ -101,11 +101,11 @@ models:
       - "qwen4-strata"
 
   # ---------------------------------------------------------------
-  # Inkling 2 Mini (llama.cpp Vulkan) - UD-Q4_K_M (16.61 GB) + dspark Q8_0
+  # Inkling2Mini (llama.cpp Vulkan) - UD-Q4_K_M (16.61 GB) + dspark Q8_0
   # 204,800 (200K) context with q4_0 KV; mmproj runs on CPU to keep ~2 GiB free.
   # Source: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF
   # ---------------------------------------------------------------
-  "inkling-mini-llamacpp":
+  "inkling2mini-llamacpp":
     cmd: >
       ${vulkan-server-master}
       --port ${PORT} --host 127.0.0.1
@@ -121,10 +121,10 @@ models:
       --temp 1.0 --top-k 64 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
-      - "inkling-llamacpp"
+      - "inkling2mini"
 
   # ---------------------------------------------------------------
-  # Tess-4.5-26B-A3B (Inkling 2 Mini agentic coding SFT) - IQ4_XS (15.73 GB) + DSpark + mmproj
+  # Tess-4.5-26B-A3B (Inkling2Mini agentic coding SFT) - IQ4_XS (15.73 GB) + DSpark + mmproj
   # 262,144 (256K) context: the model's trained limit. ~15.73 GiB weights + ~2.1 GiB q4_0 KV.
   # Source: https://huggingface.co/Xylolabs/Tess-4.5-26B-A3B-GGUF
   # ---------------------------------------------------------------
@@ -161,17 +161,15 @@ models:
       - "tess-strata"
 
   # ---------------------------------------------------------------
-  # Inkling 2 Mini (Strata HIP strata-inkling) - SQ-20 (19.35 GB, 100% lossless) + DFlash2
+  # Inkling2Mini (Strata HIP strata-inkling) - SQ-20 (19.35 GB, 100% lossless) + DFlash2
   # 393,216 (384K) context: 18.04 GiB weights + 1.00 GiB GPU KV window (rest in host RAM) + 1.81 GiB DFlash2.
   # Source: https://huggingface.co/strata-engine/Inkling-2-Mini-Strata
   # ---------------------------------------------------------------
-  "inkling-mini-strata":
+  "inkling2mini-strata":
     cmd: >
       ${strata-py} ${strata-server}
       --engine strata
-      --config /mnt/ct-nvme/strata/config/llama-swap-inkling-mini.json
+      --config /mnt/ct-nvme/strata/config/llama-swap-inkling2mini.json
       --port ${PORT} --host 127.0.0.1
       --no-api-key
     proxy: http://127.0.0.1:${PORT}
-    aliases:
-      - "inkling-strata"
