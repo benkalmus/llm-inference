@@ -11,7 +11,7 @@
 #   (default on; never LLAMA_ATTN_ROT_DISABLE=1)
 # - Over ~23 GB total -> KV silently splits to host RAM, PCIe collapse.
 #   Spill? Lower ctx-size or weight quant first.
-healthCheckTimeout: 300 # vLLM cold start needs minutes
+healthCheckTimeout: 300 # vLLM first boot (compile + cudagraph capture) exceeds this; later boots are faster. Bump if needed.
 globalTTL: 600
 
 macros:
@@ -60,7 +60,6 @@ models:
     proxy: http://127.0.0.1:${PORT}
 
   # ---------------------------------------------------------------
-      --speculative-config '{"method":"mtp","num_speculative_tokens":2}'
   # Qwen4-35B-A3B-Unbound v1.1 (llama.cpp Vulkan) - RCO-IQ3_S (15.47 GiB) + shared IQ4_NL PLE
   # 393,216 (384K) context: ~14.45 GiB weights + ~2.64 GiB q4_0 KV + ~1.40 GiB MTP/buf + ~1.5 GiB desktop ~ 20.0 GiB VRAM.
   # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF
