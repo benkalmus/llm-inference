@@ -101,18 +101,18 @@ models:
       - "qwen4-strata"
 
   # ---------------------------------------------------------------
-  # Inkling 2 Mini (llama.cpp Vulkan) - GSQ-RCO-IQ3_S (10.50 GB) + dspark Q8_0
-  # 393,216 (384K) context: ~9.78 GiB weights + ~6.17 GiB q8_0 KV + ~1.35 GiB dspark/buf ~ 17.30 GiB VRAM.
-  # Source: https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF
+  # Inkling 2 Mini (llama.cpp Vulkan) - UD-Q4_K_M (16.61 GB) + dspark Q8_0
+  # 262,144 (256K) context: ~15.88 GiB weights + ~4.11 GiB q8_0 KV + ~1.35 GiB dspark/buf ~ 21.5 GiB VRAM.
+  # Source: https://huggingface.co/unsloth/Inkling-2-Mini-GGUF
   # ---------------------------------------------------------------
   "inkling-mini-llamacpp":
     cmd: >
       ${vulkan-server-master}
       --port ${PORT} --host 127.0.0.1
-      -m /mnt/ct-nvme/llm-models/inkling-mini-gguf/Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf
+      -m /mnt/ct-nvme/llm-models/inkling-mini-gguf/Inkling-2-Mini-UD-Q4_K_M.gguf
       -md /mnt/ct-nvme/llm-models/inkling-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf
       --mmproj /mnt/ct-nvme/llm-models/inkling-mini-gguf/mmproj-Inkling-2-Mini-BF16.gguf
-      --ctx-size ${ctx-size-long}
+      --ctx-size 262144
       -ngl 99 -ngld 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q8}
