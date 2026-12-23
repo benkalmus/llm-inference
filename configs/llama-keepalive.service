@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep system awake while an LLM model is loaded
+After=llama-swap.service
+Wants=llama-swap.service
+
+[Service]
+Type=simple
+ExecStart=%h/repos/llm-inference/configs/llama-keepalive.sh
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

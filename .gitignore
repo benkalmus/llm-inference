@@ -1,2 +1,4 @@
 *.bak
 /tmp/
+# Local optional PolyStrata checkout used by flint-1.1-polystrata
+/PolyStrata/

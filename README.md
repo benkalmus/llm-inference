@@ -1,14 +1,14 @@
 # LLM Inference
 
-Local LLM inference on AMD RX 7900 XTX (CachyOS Linux) using llama.cpp with HIP backend.
+Local LLM inference on AMD RX 7900 XTX (CachyOS Linux) using llama.cpp (Vulkan primary, HIP fallback) and Strata.
 
 ## Structure
 
 ```
 llama.cpp/     ← submodule (upstream: ggml-org/llama.cpp)
 llama-swap/    ← submodule (upstream: mostlygeek/llama-swap)
-configs/       → llama-swap.yml, llama-swap.service
-docs/          → RUNNING.md
+configs/       → llama-swap.yml, llama-swap.service, llama-keepalive.{service,sh}
+docs/          → RUNNING.md, local-frontier-research.md
 ```
 
 ## Setup
@@ -30,7 +30,7 @@ llama-swap binary: download from [releases](https://github.com/mostlygeek/llama-
 
 ## Usage
 
-See [docs/RUNNING.md](docs/RUNNING.md).
+See [docs/RUNNING.md](docs/RUNNING.md) for the raw llama.cpp examples and the [current production stack](docs/RUNNING.md#current-production-stack) for the llama-swap, Strata, omp, and OpenCode setup.
 
 ## Updating submodules
 

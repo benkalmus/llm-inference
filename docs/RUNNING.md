@@ -1,5 +1,7 @@
 ## Running
 
+For the active multi-model setup (llama-swap, Strata, keepalive), see [Current production stack](#current-production-stack) below. The sections before that describe raw llama.cpp setup and older examples.
+
 ### Quick reference
 
 ```sh
@@ -292,3 +294,84 @@ journalctl --user -u llama-swap.service -f
 ```
 
 Switch to the 27B dense model by changing `"model"` to `"qwen-27b"`.
+
+## Current production stack
+
+Active setup on `cachyos` (RX 7900 XTX, 24 GB VRAM, 32 GB RAM). `llama-swap` listens on `0.0.0.0:9900` and starts per-model `llama-server` or Strata backends on demand. The model config is [`configs/llama-swap.yml`](../configs/llama-swap.yml); the service is [`configs/llama-swap.service`](../configs/llama-swap.service).
+
+### Models
+
+| Model ID | Backend | Quant / pack | Context | Notes |
+| --- | --- | --- | --- | --- |
+| `qwen4-35b-a3b-balanced` | Strata main engine | Balanced + `PLE-Q4` + MTP | 358,400 | Primary omp/OpenCode model. Config: `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json`. |
+| `qwen4-unbound-llamacpp` | llama.cpp Vulkan master | `RCO-IQ3_S` + `PLE-Q4` + MTP | 393,216 | Alias `qwen4-llamacpp`. Full context uses almost all VRAM. |
+| `inkling2mini-llamacpp` | llama.cpp Vulkan master | `UD-Q4_K_M` + `dspark-Q8_0` | 204,800 | Alias `inkling2mini`; mmproj runs on CPU. |
+| `inkling2mini-strata` | Strata | `SQ-20` + DFlash2 | 393,216 | |
+| `tess-4.5-llamacpp` | llama.cpp Vulkan master | `IQ4_XS` + DSpark | 262,144 | Alias `tess-llamacpp`. |
+| `tess-4.5-strata` | Strata | `SQ-15` + Vision-v2 | 262,144 | Alias `tess-strata`. |
+| `muse-glimmer-1.5-strata` | Strata | `UD-Q4_K_XL` + DFlash-2 | 524,288 | Alias `muse-glimmer`; text only. |
+| `flint-1.1-llamacpp` | llama.cpp Vulkan master | `UD-Q3_K_XL` | 262,144 | Alias `flint-1.1`; no drafter. |
+| `flint-1.1-polystrata` | PolyStrata local checkout | `UD-Q3_K_XL` | 65,536 | Experimental alternative; requires the local `PolyStrata/` checkout. |
+| `qwen3.5-4b-advisor` | llama.cpp Vulkan master | `Q4_K_M` | 65,536 | `ttl: 300`; matrix partner for tess. |
+| `ornith-1.0` | llama.cpp Vulkan | `Q4_K_M` | 90,000 | |
+
+The model files live under `/mnt/ct-nvme/llm-models`; Strata state and configs live under `/mnt/ct-nvme/strata` and are symlinked into the home directory to keep `/` free. llama-swap uses the current `llama.cpp` master builds under `/mnt/ct-nvme/llm-builds/build-{vulkan,hip}`.
+
+### Start and check
+
+```sh
+ln -sf /home/benkalmus/repos/llm-inference/configs/llama-swap.service ~/.config/systemd/user/llama-swap.service
+ln -sf /home/benkalmus/repos/llm-inference/configs/llama-keepalive.service ~/.config/systemd/user/llama-keepalive.service
+systemctl --user daemon-reload
+systemctl --user enable --now llama-swap.service
+systemctl --user enable --now llama-keepalive.service
+systemctl --user status llama-swap.service llama-keepalive.service
+journalctl --user -u llama-swap.service -f
+```
+
+`llama-keepalive.service` runs `configs/llama-keepalive.sh`. While a `llama-server` or Strata process is running, it holds a logind sleep inhibitor; it releases the inhibitor after the last backend exits and the model has idled out.
+
+### Smoke tests
+
+`llama-swap` loads a model on its first request, so the first call includes the model load. `/health` does not load a model.
+
+```sh
+curl -sS http://127.0.0.1:9900/health
+curl -sS http://127.0.0.1:9900/v1/models | jq -r '.data[].id'
+
+curl -sS --max-time 300 http://127.0.0.1:9900/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen4-35b-a3b-balanced","messages":[{"role":"user","content":"Reply with exactly: OK"}],"max_tokens":64,"temperature":0}'
+```
+
+Test the omp local preset directly:
+
+```sh
+omp --preset local-qwen4-strata --no-session -p --no-tools --thinking low "Reply with exactly: OK"
+```
+
+Check the OpenCode config and its llama.cpp thresholds:
+
+```sh
+cd /home/benkalmus/repos/opencode-config && make verify
+```
+
+### Maintenance
+
+- **Change a model or backend:** edit [`configs/llama-swap.yml`](../configs/llama-swap.yml), validate the YAML, then run `systemctl --user restart llama-swap.service`. The service uses `globalTTL: 600` and `healthCheckTimeout: 300`; per-model `ttl` values override the idle timeout. `llama-swap` currently binds `0.0.0.0:9900` and has no API key; restrict the listen address or firewall the port if LAN access is not intended.
+- **Keep model IDs and limits in sync:** a local model must match in `configs/llama-swap.yml`, `~/repos/omp-config/omp/.omp/agent/models.yml` and the presets in `config.yml`, `~/repos/opencode-config/opencode/.config/opencode/opencode.json`, and the `llama-cpp/<id>` keys in `~/repos/opencode-config/cortexkit/.config/cortexkit/magic-context.jsonc`. Strata configs also carry `model_name` (for example `qwen4-35b-a3b-balanced`). After changing identifiers or limits, restart `llama-swap`, run the `omp` smoke test, and run `make verify` in `opencode-config`.
+- **Logs and health:** `journalctl --user -u llama-swap.service -f`; `systemctl --user status llama-swap.service llama-keepalive.service`; `curl -sS http://127.0.0.1:9900/health`; `curl -sS http://127.0.0.1:9900/v1/models | jq -r '.data[].id'`. The host also has a local drop-in at `~/.config/systemd/user/llama-swap.service.d/memory-guard.conf` that caps llama-swap memory; it is not stored in this repo.
+- **VRAM and processes:** check `rocm-smi --showmeminfo vram` and `pgrep -af 'llama-server|strata'`. To unload immediately, restart `llama-swap.service`; otherwise the idle TTL does it.
+- **Update backends:** `llama.cpp` and `llama-swap` are submodules; pull and rebuild the needed build directories, then update the paths in `configs/llama-swap.yml` if the builds move. Strata configs live in `/mnt/ct-nvme/strata/config`; keep the `--engine strata` entrypoint and `model_name` aligned with `llama-swap.yml`.
+- **Keepalive:** if a backend process name changes, update `PATTERN` in `configs/llama-keepalive.sh` (currently `llama-server`, `strata-q4-lite`, and `strata-inkling`) and run `systemctl --user restart llama-keepalive.service`. Check active locks with `systemd-inhibit --list`.
+- **Housekeeping:** `PolyStrata/` is a local optional checkout for `flint-1.1-polystrata` and is ignored by git. The legacy storage directory `/mnt/ct-nvme/llm-models/qwen4-unbound-strata` keeps its old name because the Strata pack embeds absolute paths; rename both the directory and all config paths together if you want to clean that up.
+
+### Quirks
+
+- **24 GB VRAM is a hard ceiling.** The llama.cpp header in `configs/llama-swap.yml` records that loading over ~23 GB total causes KV cache to spill to host RAM and collapse over PCIe. `qwen4-unbound-llamacpp` at 384K is close to that ceiling; use the Strata entry for long-context work or lower context size.
+- **32 GB system RAM is the Qwen4 constraint.** Qwen4's PLE table is large and should stay host-side (`--ple-io direct` for Strata; `--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU` for llama.cpp) with the Q4 PLE file. If Strata prefill is starved on this host, set `STRATA_RESIDENT_HEADROOM_GIB=4` in the service environment; the default headroom can leave too little RAM for prefill.
+- **Hybrid-model prompt caching is fragile.** Interrupts, prompt rewrites, or a changed early prompt can force llama.cpp to discard checkpoints and reprocess the full context. Keep prompts append-only, keep `--reasoning-preserve`, and keep the Strata `env_to_user`, `preserve_thinking`, and `warm_start` settings enabled. `llama.cpp` uses `--cache-ram` and `--ctx-checkpoints 32`; do not disable attention rotation.
+- **Backend contexts differ.** The primary Strata Qwen4 model is 358,400 tokens; `qwen4-unbound-llamacpp` is 393,216. Client limits in omp, OpenCode, and `magic-context` must match the model ID they point at.
+- **Keepalive is a proxy, not a model check.** It holds a sleep inhibitor whenever any matching process exists, including an explicitly loaded `llama-server` for Flint or a matrix fixture. `llama-swap` keeps processes alive for the idle TTL, so the system stays awake until that TTL expires.
+- **PolyStrata is experimental here.** `flint-1.1-polystrata` expects the local `PolyStrata/` checkout, its virtualenv, and `/home/benkalmus/repos/llm-inference/PolyStrata/terminal/strata-flint-ud-q3_k_xl.json`; it is not part of the main model clients.
+- **Local model safety.** The configured Qwen4 Unbound weights are uncensored and the API has no authentication. Keep the port private and do not expose the model to untrusted users.
