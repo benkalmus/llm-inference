@@ -84,20 +84,18 @@ models:
       - "qwen4-llamacpp"
 
   # ---------------------------------------------------------------
-  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP strata-q4-lite) - Balanced (22.64 GB) + PLE-Q4 + MTP
+  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP main engine) - Balanced + PLE-Q4 + MTP
   # 358,400 (350K) context with int8 elastic KV and OpenCode cache protection.
   # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-Strata
   # ---------------------------------------------------------------
-  "qwen4-unbound-strata":
+  "qwen4-35b-a3b-balanced":
     cmd: >
       ${strata-py} ${strata-server}
       --engine strata
-      --config /mnt/ct-nvme/strata/config/llama-swap-qwen4-unbound.json
+      --config /mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json
       --port ${PORT} --host 127.0.0.1
       --no-api-key
     proxy: http://127.0.0.1:${PORT}
-    aliases:
-      - "qwen4-strata"
 
   # ---------------------------------------------------------------
   # Inkling2Mini (llama.cpp Vulkan) - UD-Q4_K_M (16.61 GB) + dspark Q8_0
