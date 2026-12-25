@@ -32,6 +32,49 @@ llama-swap binary: download from [releases](https://github.com/mostlygeek/llama-
 
 See [docs/RUNNING.md](docs/RUNNING.md) for the raw llama.cpp examples and the [current production stack](docs/RUNNING.md#current-production-stack) for the llama-swap, Strata, omp, and OpenCode setup.
 
+## Model catalog and client sync
+
+`configs/llama-swap.yml` is the single source of truth for local chat models.
+Each chat model entry declares the metadata both clients use:
+
+```yaml
+  "tess-4.5-llamacpp":
+    # cmd/proxy ...
+    name: Tess 4.5 26B A3B (llama.cpp, vision)
+    capabilities:
+      in: [text, image]   # [text] = text-only
+      out: [text]
+      tools: true
+      context: 262144
+    metadata:
+      max_tokens: 32768
+      thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
+      # or: reasoning: true   (no effort levels, e.g. flint)
+```
+
+llama-swap renders these into `GET /v1/models` (`context_length`,
+`architecture.input_modalities`, `capabilities`, `supported_parameters`, `meta`).
+Run the sync script after changing the catalog:
+
+```sh
+bun configs/sync-models.js           # rewrite client configs
+bun configs/sync-models.js --check   # exit 1 if they are out of date
+```
+
+It rewrites only the generated blocks:
+
+- `~/repos/omp-config/omp/.omp/agent/models.yml` → `providers.llama-cpp.models`
+- `~/repos/opencode-config/opencode/.config/opencode/opencode.json` → `providers.llama-cpp.models`
+
+Both clients read these lists at startup (`omp models llama-cpp`, `opencode models`).
+Model presets in omp `config.yml` and per-model thresholds in the opencode
+magic-context config are still manual. Override paths with `LLAMA_SWAP_YML`,
+`OMP_MODELS_YML`, `OPENCODE_JSON` if needed.
+
+Vision and text variants are separate entries pointing at the same weights (with
+and without `--mmproj` / strata `--vision`), each with its own `capabilities`
+and context; the sync script picks up both automatically.
+
 ## Updating submodules
 
 ```sh
