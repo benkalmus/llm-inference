@@ -1,0 +1,139 @@
+# Speech stack
+
+Local speech for omp, Open WebUI, and Paseo runs on cachyos. opti no longer runs Speaches.
+
+## Services
+
+| Service | Where | Port | Purpose |
+|---|---|---|---|
+| `speaches` | cachyos Docker | `100.64.0.1:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
+| `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
+| `speech-tts-proxy.service` | cachyos systemd user | `100.64.0.1:8003` | Local custom TTS cleanup proxy in front of llama-swap |
+
+WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy binds only `100.64.0.1` and calls llama-swap over loopback.
+
+### Why each service exists
+
+`llama-swap.service` is the single owner of GPU VRAM. Before it managed speech, speech.cpp stayed resident and held about 5 GB while idle, competing with local LLM configs near the 24 GB limit. llama-swap starts a backend on the first request for that model, waits for its `/health` check, proxies the request, and stops the backend after its idle TTL. It swaps models when the requested model changes. Speech uses `ttl: 300`; loading an LLM swaps speech out immediately, and loading speech swaps the warm LLM out. The first request after unload pays load time (about 3.2 s for TTS and 1.4 s for STT); warm requests are about 0.29 s and 0.13 s.
+
+The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
+
+- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q6_k --language en --voice aiden --instructions "Speak calmly in a warm, mature tone."`.
+- `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q6_k --language en`.
+
+`speech-tts-proxy.service` owns TTS text cleanup and request normalization. Qwen3-TTS speaks assistant output poorly when it contains code blocks, tables, links, JSON, or markdown markers. llama-swap can route and swap requests, but it does not rewrite payloads. The proxy strips or rewrites that content, maps unsupported voices and formats, sets the backend model, and forwards the normalized request to llama-swap. It also answers `/health` and `/v1/models` locally so discovery calls do not wake the GPU.
+
+`speech-tts-proxy.service` is not an upstream project. `speech-proxy/tts_proxy.py` is a local stdlib Python script written for this stack and maintained in this repository. Its tests are in `speech-proxy/test_tts_proxy.py`.
+
+`speaches` is the optional CPU fallback. It runs an OpenAI-compatible server with Kokoro TTS and legacy Whisper Base STT, independent of llama-swap. Clients do not point at it by default. It is not started automatically; start it only when you want the fallback.
+
+Open WebUI still runs on opti in Docker. Its STT calls `100.64.0.1:9900`; its TTS calls `100.64.0.1:8003`.
+
+Clients:
+
+| Client | STT | TTS |
+|---|---|---|
+| omp dictation | `cachyos-speech-stt`, model `cohere-transcribe-2.0` | `cachyos-qwen-tts`, model `Qwen3-TTS-12Hz-1.7B-CustomVoice`, voice `aiden` |
+| Open WebUI | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
+| Paseo | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
+
+## TTS model choice
+
+Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Kokoro stays installed in Speaches as a CPU fallback for speech output; dictation uses Cohere Transcribe 2 on the GPU.
+
+The speech server uses voice `aiden` with the default instruction:
+
+```text
+Speak calmly in a warm, mature tone.
+```
+
+llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 300 seconds without requests. Loading a speech model unloads the warm LLM, and loading an LLM unloads speech, so idle speech holds no VRAM. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
+
+## STT model choice
+
+Cohere Transcribe 2 Q6_K is the primary speech-to-text model. It runs on the RX 7900 XTX through speech.cpp Vulkan with `--language en` and is Apache 2.0 licensed.
+
+It has the best published English accuracy of the tested local models (4.97% average WER on the Open ASR Leaderboard, versus 6.15% for Qwen3-ASR 1.7B and 7.04% for Parakeet TDT 0.6B v3) and held up better on distant-microphone audio. Local speech.cpp measurements on two 8 second synthetic speech clips on the RX 7900 XTX:
+
+| Model | Local latency | Notes |
+|---|---:|---|
+| Cohere Transcribe 2 Q6_K | 0.10 to 0.14 s | Best accuracy; 14 languages; no custom prompt terms |
+| Parakeet TDT 0.6B v3 Q8_0 | 0.06 to 0.07 s | Fastest; 25 European languages; lower accuracy |
+| Qwen3-ASR 1.7B Q6_K | 0.13 to 0.15 s | 30 languages and custom prompt terms; slightly lower English accuracy |
+| Nemotron 3.5 streaming 0.6B Q6_K | 0.19 to 0.20 s | Streaming variant, lower accuracy; not selected |
+
+If broader language coverage or custom technical terms matter more than English accuracy, switch the speech role and service to `qwen3-asr-1.7b:q6_k` and model id `Qwen3-ASR-1.7B`.
+
+## Voice style and emphasis
+
+Qwen3-TTS takes one natural-language `instructions` string for the whole request. The proxy forwarding code already preserves `instructions`; the default is:
+
+```text
+Speak calmly in a warm, mature tone.
+```
+
+It does not expose SSML or word-level emphasis controls. Punctuation, sentence structure, and the instruction string steer delivery. Markdown emphasis is stripped before synthesis, so `**important**` does not become emphasis today.
+
+Current client behavior:
+
+- omp speech mode sends text, voice, and speed, but does not send `instructions`. Every reply uses the proxy default. `speech.enhanced` rewrites replies into spoken prose with the smol model, but it does not control TTS intonation.
+- Open WebUI stock read-aloud sends `input` and voice. Its backend merges `audio.tts.openai.params` into every request, so setting `{"instructions": "..."}` there applies one style globally. Stock Open WebUI has no per-message style control.
+
+Ways to add control:
+
+1. Global style: set `instructions` in Open WebUI `audio.tts.openai.params`, and add a default instruction setting to the proxy for omp.
+2. Per-message style: have the assistant emit a small style marker such as `[style: excited]` at the start of the reply; have the proxy extract it as `instructions` and remove it from the text. omp needs a prompt or extension to emit it; Open WebUI needs a system prompt or custom pipe.
+3. Per-sentence emphasis: split the text into segments, synthesize each with its own instruction, and concatenate the WAV files. This costs additional model calls and needs caching. Qwen3-TTS cannot follow inline SSML emphasis inside one request.
+4. Word-level emphasis without segmentation requires a TTS engine that supports SSML or emphasis markup, such as a cloud TTS provider.
+
+## Speech cleanup proxy
+
+`speech-proxy/tts_proxy.py` accepts OpenAI `POST /v1/audio/speech` requests and forwards normalized requests to speech.cpp.
+
+It removes or rewrites text that TTS handles badly:
+
+- fenced code blocks are removed
+- markdown tables are removed
+- raw JSON blocks are removed
+- links become "the link", headings and bullet markers are stripped
+- inline code that looks like a path, identifier, or expression becomes "the code"
+
+If the cleaned reply is empty, it speaks a short status such as "I've put the code in the reply."
+
+It also maps old or unsupported fields: unknown voices become `aiden`, unsupported response formats become `wav`, and unsupported options such as `speed` are dropped before the Qwen3-TTS backend sees them.
+
+Unit tests:
+
+```sh
+cd ~/repos/llm-inference/speech-proxy
+/usr/bin/python3 -m unittest -v test_tts_proxy.py
+```
+
+## Progress narration
+
+`omp-config/omp/.omp/agent/extensions/voice-progress.ts` plays short progress phrases through the same proxy when an omp turn runs long:
+
+- after 1.8 s: "Working on it."
+- after another 20 s: "Still looking into it."
+
+It only runs in the main interactive omp session, not subagents. Phrases are cached under `~/.cache/omp-voice-progress/`. Restart omp after changing the extension.
+
+## Operations
+
+```sh
+docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml ps
+systemctl --user status llama-swap.service speech-tts-proxy.service
+journalctl --user -u llama-swap.service -u speech-tts-proxy.service -f
+```
+
+To use the Kokoro fallback, start Speaches with `docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml up -d`, stop `speech-tts-proxy.service`, and point omp, Open WebUI, and Paseo TTS at `http://100.64.0.1:8002/v1` with model `speaches-ai/Kokoro-82M-v1.0-ONNX` and voice `am_michael`.
+
+Quick checks:
+
+```sh
+curl http://100.64.0.1:8002/health   # only when Speaches is started
+curl http://100.64.0.1:9900/health
+curl http://100.64.0.1:8003/health
+curl http://100.64.0.1:8003/v1/models
+curl http://100.64.0.1:9900/running
+```

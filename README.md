@@ -7,8 +7,10 @@ Local LLM inference on AMD RX 7900 XTX (CachyOS Linux) using llama.cpp (Vulkan p
 ```
 llama.cpp/     ← submodule (upstream: ggml-org/llama.cpp)
 llama-swap/    ← submodule (upstream: mostlygeek/llama-swap)
-configs/       → llama-swap.yml, llama-swap.service, llama-keepalive.{service,sh}
-docs/          → RUNNING.md, local-frontier-research.md
+configs/       → llama-swap.yml, sync-models.js, llama-swap.service, llama-keepalive.{service,sh}, speech-tts-proxy.service, speech-stt-proxy.service
+docs/          → RUNNING.md, local-frontier-research.md, voice-research.md, speech.md
+speaches/      → cachyos Speaches (Kokoro TTS fallback and legacy Whisper STT fallback)
+speech-proxy/  → OpenAI-compatible TTS cleanup proxy in front of llama-swap
 ```
 
 ## Setup
