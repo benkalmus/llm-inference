@@ -1,16 +1,13 @@
 # Wake-on-demand research: cachyos endpoints behind OpenWebUI
 
-Status: research only, nothing implemented for the OpenWebUI proxy into `llama-swap`/speech on cachyos.
+Status: research only, nothing implemented for the OpenWebUI proxy into `llama-swap`/speech on cachyos. Superseded in part: Open WebUI now uses the LAN IP `192.168.100.19`; omp and Paseo keep using Tailscale `100.64.0.1`; see `docs/speech.md`.
 
 ## Current facts
 
 - `cachyos` runs `llama-swap` on `0.0.0.0:9900` (llama + Strata models), user unit `llama-swap.service` is `enabled`, `Linger=yes`. It starts on boot without a desktop login.
-- `cachyos` speech services are `speech-tts.service` + `speech-tts-proxy.service`, active on the Tailscale IP `100.64.0.1:8002` / `100.64.0.1:8003` (proxy backend `127.0.0.1:8100`).
-- `opti` also runs a `speaches` container (`100.64.0.3:8002`); OpenWebUI TTS/STT currently point at `http://speaches:8000/v1`.
-- OpenWebUI on opti has two cachyos connections:
-  - OpenAI connection: `http://192.168.100.19:9900/v1`
-  - Ollama connection: `http://cachyos.local:9900/v1`
-- `~/repos/ollama-openwebui/docker-compose.yml` has a stale `extra_hosts: cachyos:192.168.100.18` (live IP is `.19`).
+- `cachyos` speech backends are children of `llama-swap` on `0.0.0.0:9900`; `speech-tts-proxy.service` listens on `0.0.0.0:8003` and forwards to `127.0.0.1:9900`. Optional Speaches listens on `0.0.0.0:8002` when started.
+- OpenWebUI on opti uses the LAN IP for chat and speech: `http://192.168.100.19:9900/v1` and `http://192.168.100.19:8003/v1`. omp and Paseo keep Tailscale `http://100.64.0.1:9900/v1` and `http://100.64.0.1:8003/v1`. No `speaches` container runs on opti.
+- The stale `cachyos` `extra_hosts` mapping to `192.168.100.18` was removed. OpenWebUI Ollama and ComfyUI settings also use `192.168.100.19`; `cachyos:9900`, `cachyos.local:9900`, and `cachyos:8188` are no longer used in OpenWebUI settings.
 - `cachyos` WoL: `/sys/class/net/enp42s0/device/power/wakeup` is `enabled`; confirm `sudo ethtool enp42s0` reports `Wake-on: g`.
 - `opti` has `wol-http` active on `*:8000` (systemd user unit); `GET http://127.0.0.1:8000/wake/cachyos` sends the magic packet (config has `cachyos`). `wol.benkalmus.com` and `wake.benkalmus.com` point at opti.
 - `pi-gate` (Raspberry Pi 4, `192.168.100.16`) already implements the public-domain edge wake path for opti; see below.

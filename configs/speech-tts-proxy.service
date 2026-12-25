@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 %h/repos/llm-inference/speech-proxy/tts_proxy.py \
-  --host 100.64.0.1 \
+  --host 0.0.0.0 \
   --port 8003 \
   --backend http://127.0.0.1:9900
 Restart=on-failure

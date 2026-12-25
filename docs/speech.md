@@ -6,11 +6,11 @@ Local speech for omp, Open WebUI, and Paseo runs on cachyos. opti no longer runs
 
 | Service | Where | Port | Purpose |
 |---|---|---|---|
-| `speaches` | cachyos Docker | `100.64.0.1:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
+| `speaches` | cachyos Docker | `0.0.0.0:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
 | `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
-| `speech-tts-proxy.service` | cachyos systemd user | `100.64.0.1:8003` | Local custom TTS cleanup proxy in front of llama-swap |
+| `speech-tts-proxy.service` | cachyos systemd user | `0.0.0.0:8003` | Local custom TTS cleanup proxy in front of llama-swap |
 
-WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy binds only `100.64.0.1` and calls llama-swap over loopback.
+WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback.
 
 ### Why each service exists
 
@@ -27,14 +27,14 @@ The speech backends are not standalone services. They are children of llama-swap
 
 `speaches` is the optional CPU fallback. It runs an OpenAI-compatible server with Kokoro TTS and legacy Whisper Base STT, independent of llama-swap. Clients do not point at it by default. It is not started automatically; start it only when you want the fallback.
 
-Open WebUI still runs on opti in Docker. Its STT calls `100.64.0.1:9900`; its TTS calls `100.64.0.1:8003`.
+Open WebUI still runs on opti in Docker. Its STT calls `192.168.100.19:9900`; its TTS calls `192.168.100.19:8003`. omp and Paseo keep using the Tailscale IP `100.64.0.1` for STT and TTS.
 
 Clients:
 
 | Client | STT | TTS |
 |---|---|---|
 | omp dictation | `cachyos-speech-stt`, model `cohere-transcribe-2.0` | `cachyos-qwen-tts`, model `Qwen3-TTS-12Hz-1.7B-CustomVoice`, voice `aiden` |
-| Open WebUI | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
+| Open WebUI | base URL `http://192.168.100.19:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://192.168.100.19:8003/v1`, voice `aiden` |
 | Paseo | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
 
 ## TTS model choice
@@ -126,14 +126,17 @@ systemctl --user status llama-swap.service speech-tts-proxy.service
 journalctl --user -u llama-swap.service -u speech-tts-proxy.service -f
 ```
 
-To use the Kokoro fallback, start Speaches with `docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml up -d`, stop `speech-tts-proxy.service`, and point omp, Open WebUI, and Paseo TTS at `http://100.64.0.1:8002/v1` with model `speaches-ai/Kokoro-82M-v1.0-ONNX` and voice `am_michael`.
+To use the Kokoro fallback, start Speaches with `docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml up -d`, stop `speech-tts-proxy.service`, and point omp and Paseo TTS at `http://100.64.0.1:8002/v1` and Open WebUI TTS at `http://192.168.100.19:8002/v1` with model `speaches-ai/Kokoro-82M-v1.0-ONNX` and voice `am_michael`.
 
 Quick checks:
 
 ```sh
-curl http://100.64.0.1:8002/health   # only when Speaches is started
-curl http://100.64.0.1:9900/health
-curl http://100.64.0.1:8003/health
-curl http://100.64.0.1:8003/v1/models
-curl http://100.64.0.1:9900/running
+curl http://192.168.100.19:8002/health   # Open WebUI LAN, only when Speaches is started
+curl http://100.64.0.1:8002/health      # omp/Paseo Tailscale, only when Speaches is started
+curl http://192.168.100.19:9900/health  # LAN
+curl http://100.64.0.1:9900/health      # Tailscale
+curl http://192.168.100.19:8003/health  # Open WebUI LAN
+curl http://100.64.0.1:8003/health      # omp/Paseo Tailscale
+curl http://192.168.100.19:8003/v1/models
+curl http://192.168.100.19:9900/running
 ```

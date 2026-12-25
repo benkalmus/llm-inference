@@ -12,7 +12,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-DEFAULT_HOST = "100.64.0.1"
+DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8003
 DEFAULT_BACKEND = "http://127.0.0.1:9900"
 BACKEND_MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
