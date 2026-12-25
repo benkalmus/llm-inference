@@ -512,5 +512,8 @@ matrix:
   vars:
     t: tess-4.5-strata
     a: qwen3.5-4b-advisor
+    tts: "Qwen3-TTS-12Hz-1.7B-CustomVoice"
+    stt: "cohere-transcribe-2.0"
   sets:
     tess_advisor: "t & a"
+    speech: "tts & stt"
