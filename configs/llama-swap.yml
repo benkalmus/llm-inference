@@ -18,8 +18,10 @@ macros:
   "ctx-size": 90000
   "ctx-size-moe": 90000
   "ctx-size-long": 393216
-  "strata-py": "/mnt/ct-nvme/strata/local-share/terminal/current/python/bin/python3.12"
-  "strata-server": "/mnt/ct-nvme/strata/local-share/terminal/current/serve/server.py"
+  # Control 0.1.94 lives under components/control/<version> (see active.json);
+  # terminal/current is the legacy 0.1.92 bundle. Bump these two paths on update.
+  "strata-py": "/mnt/ct-nvme/strata/local-share/components/control/0.1.94/python/bin/python3.12"
+  "strata-server": "/mnt/ct-nvme/strata/local-share/components/control/0.1.94/serve/server.py"
   # Shared flags for every model (${...} macro).
   # --jinja: native chat template, needed for tool calling + Qwen thinking.
   # --ctx-checkpoints 32 (default): rollback points for edits/resends; each consumes host RAM from cache-ram, so raise only if edits feel slow.
@@ -190,6 +192,26 @@ models:
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "muse-glimmer"
+
+  # ---------------------------------------------------------------
+  # Muse Glimmer 1.5 30B (llama.cpp Vulkan) - UD-Q4_K_XL, text only. Backup to
+  # the Strata engine: same 524,288 context, q8_0 KV, SWA ring (no --swa-full),
+  # plus llama.cpp's host-RAM prompt cache (--cache-ram) that survives slot drops.
+  # Load-tested at full 524,288 ctx on this RX 7900; no drafter.
+  # ---------------------------------------------------------------
+  "muse-glimmer-1.5-llamacpp":
+    cmd: >
+      ${vulkan-server-master}
+      --port ${PORT} --host 127.0.0.1
+      -m /mnt/ct-nvme/strata/local-share/Strata-data/models/glimmer/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
+      --ctx-size 524288
+      -ngl 99 --jinja --flash-attn on --reasoning-preserve
+      --cache-ram 16384 --ctx-checkpoints 32
+      ${kv-q8}
+      --temp 1.0 --top-p 0.95 --top-k 64 --repeat-penalty 1.0
+    proxy: http://127.0.0.1:${PORT}
+    aliases:
+      - "muse-glimmer-llamacpp"
 
   # ---------------------------------------------------------------
   # Flint 1.1 40B-A2.5B (llama.cpp Vulkan) - UD-Q3_K_XL (18.5 GB), text only
