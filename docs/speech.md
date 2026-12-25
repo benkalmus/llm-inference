@@ -109,6 +109,62 @@ cd ~/repos/llm-inference/speech-proxy
 /usr/bin/python3 -m unittest -v test_tts_proxy.py
 ```
 
+## Realtime voice OMP adapter
+
+Open WebUI Realtime keeps using the Hugging Face Speech-to-Speech server as its voice front end. The HF server uses the local OMP adapter as its Chat Completions LLM backend:
+
+```text
+Open WebUI voice -> HF speech-to-speech (VAD, STT, TTS) -> omp_proxy.py (127.0.0.1:8766) -> persistent omp --mode rpc session
+```
+
+`speech-proxy/omp_proxy.py` exposes `POST /v1/chat/completions`, `GET /v1/models`, and `GET /health`. It starts one long-lived `omp --mode rpc` process with `--no-session --auto-approve --allow-home --cwd ~`, so voice requests have the normal OMP tools and full machine access. The adapter appends a short voice prompt and does not change Open WebUI.
+
+What the adapter owns:
+
+- Only the final assistant message is sent back to HF, and only its `text` blocks. Thinking blocks, tool calls, tool results, bash/eval output, and assistant updates from earlier tool loops are ignored. If the final assistant message has no text, the adapter replies `Done.`
+- HF's non-streaming warmup probe (`You are a helpful assistant` / `Hello`) is answered locally with `Hello!` so startup does not consume an OMP turn.
+- HF's background history compaction requests are answered locally as deterministic JSON memory summaries without tool output. A changed conversation history, including one rewritten by HF compaction, restarts the OMP process for a clean session.
+- One persistent OMP process serves the active voice conversation. Continuing turns send only the new user message. Requests are serialized.
+- Streaming replies send SSE keepalives every 5 seconds while OMP works, which keeps HF's 20 second read timeout alive. If the client disconnects, the adapter sends OMP's `abort` command and terminates the process if it does not settle within 5 seconds.
+- Interactive OMP dialogs are cancelled instead of stalling the turn. Tool approvals are handled by `--auto-approve`.
+
+### HF server flags
+
+Keep the existing HF STT/TTS flags and replace the LLM backend flags with:
+
+```sh
+--llm_backend chat-completions \
+--model_name omp \
+--responses_api_base_url http://127.0.0.1:8766/v1 \
+--responses_api_stream
+```
+
+No API key is required for the loopback adapter. Leave Open WebUI's Realtime provider pointed at HF. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`, which the tracked unit loads when present. Never commit that file.
+
+Optional adapter flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), and `--heartbeat-interval <seconds>` changes the SSE keepalive interval. The default model id advertised to HF is `omp`.
+
+### Service and checks
+
+`configs/speech-omp-proxy.service` is tracked but not installed automatically:
+
+```sh
+ln -s ~/repos/llm-inference/configs/speech-omp-proxy.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now speech-omp-proxy.service
+curl http://127.0.0.1:8766/health
+```
+
+The adapter listens on loopback only. Anyone who can use the Open WebUI/HF voice front end can ask OMP to run tools on this machine. Keep Open WebUI authentication enabled.
+
+Tests:
+
+```sh
+cd ~/repos/llm-inference/speech-proxy
+/usr/bin/python3 -m unittest -v
+```
+
+`test_omp_rpc.py` covers the RPC transport and abort path against `fake_omp_rpc.py`; `test_omp_proxy.py` covers request classification, conversation reuse, reply filtering, SSE keepalives, warmup, and compaction.
+
 ## Progress narration
 
 `omp-config/omp/.omp/agent/extensions/voice-progress.ts` plays short progress phrases through the same proxy when an omp turn runs long:

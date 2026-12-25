@@ -1,0 +1,21 @@
+[Unit]
+Description=OMP Chat Completions adapter for the HF realtime voice server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+EnvironmentFile=-%h/.config/speech-realtime.env
+ExecStart=/usr/bin/python3 %h/repos/llm-inference/speech-proxy/omp_proxy.py \
+  --host 127.0.0.1 \
+  --port 8766 \
+  --omp-bin /home/linuxbrew/.linuxbrew/bin/omp \
+  --omp-cwd %h
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
