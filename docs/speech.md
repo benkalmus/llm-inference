@@ -15,7 +15,7 @@ WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable fr
 
 ### Why each service exists
 
-`llama-swap.service` is the single owner of GPU VRAM. Before it managed speech, speech.cpp stayed resident and held about 5 GB while idle, competing with local LLM configs near the 24 GB limit. llama-swap starts a backend on the first request for that model, waits for its `/health` check, proxies the request, and stops the backend after its idle TTL. It swaps models when the requested model changes. Speech uses `ttl: 300`; loading an LLM swaps speech out immediately, and loading speech swaps the warm LLM out. The first request after unload pays load time (about 3.2 s for TTS and 1.4 s for STT); warm requests are about 0.29 s and 0.13 s.
+`llama-swap.service` is the single owner of GPU VRAM. Before it managed speech, speech.cpp stayed resident and held about 5 GB while idle, competing with local LLM configs near the 24 GB limit. llama-swap starts a backend on the first request for that model, waits for its `/health` check, proxies the request, and stops the backend after its idle TTL. Large LLMs still swap among themselves, but the matrix `voice` set lets one large LLM, the 4B advisor, and TTS/STT co-reside when VRAM fits, so speech and an LLM no longer evict each other automatically. Speech uses `ttl: 300`. The first request after unload pays load time (about 3.2 s for TTS and 1.4 s for STT); warm requests are about 0.29 s and 0.13 s.
 
 The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
 
@@ -63,7 +63,7 @@ The speech server uses voice `ryan` with the default instruction:
 Speak calmly in a warm, mature tone.
 ```
 
-llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 300 seconds without requests. Loading a speech model unloads the warm LLM, and loading an LLM unloads speech, so idle speech holds no VRAM. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
+llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 300 seconds without requests. The matrix `voice` set allows one large LLM, the 4B advisor, and both speech models to co-reside when VRAM fits; speech still unloads after its idle TTL. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
 
 ## STT model choice
 

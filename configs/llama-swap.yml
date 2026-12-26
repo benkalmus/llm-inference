@@ -326,7 +326,7 @@ models:
 
   # ---------------------------------------------------------------
   # Qwen3.5-4B advisor (Vulkan) - Q4_K_M (2.74 GB), 32K context, q8_0 KV
-  # Fully local agent-end advisor, concurrent with Tess via matrix.
+  # Fully local agent-end advisor, concurrent with any large LLM and speech via matrix.
   # Source: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
   # ---------------------------------------------------------------
   "qwen3.5-4b-advisor":
@@ -484,7 +484,7 @@ models:
 
   # ---------------------------------------------------------------
   # Qwen3-TTS 1.7B CustomVoice (speech.cpp Vulkan) - cleanup proxy forwards here.
-  # On demand, 300s idle TTL; loading speech unloads the warm LLM and vice versa.
+  # On demand, 300s idle TTL; matrix voice set keeps speech alongside one large LLM and the 4B advisor when VRAM fits.
   # ---------------------------------------------------------------
   "Qwen3-TTS-12Hz-1.7B-CustomVoice":
     cmd: >
@@ -500,7 +500,7 @@ models:
 
   # ---------------------------------------------------------------
   # Cohere Transcribe 2 Q4_K (speech.cpp Vulkan) - STT for omp and Open WebUI.
-  # On demand, 300s idle TTL; loading speech unloads the warm LLM and vice versa.
+  # On demand, 300s idle TTL; matrix voice set keeps speech alongside one large LLM and the 4B advisor when VRAM fits.
   # ---------------------------------------------------------------
   "cohere-transcribe-2.0":
     cmd: >
