@@ -26,6 +26,11 @@
 - [ ] Verify Firefox Mobile Android `getUserMedia` `echoCancellation` settings and speaker/microphone routing. The browser runs on an Android phone, not on cachyos; cachyos PipeWire/VBAN routing is unrelated.
 - [ ] Keep headphones as the reliable full-duplex option while the shim lexical echo guard is the speaker-mode mitigation.
 
+## Non-speech audio awareness for omp
+- [ ] Decide whether omp voice input should carry non-speech sounds. Today omp dictation sends only Cohere Transcribe text to the model, so music, alarms, and background noises never reach it.
+  - Approach: run an audio tagging or captioning model on the dictation clip and inject a short text prefix next to the transcript, or route mic audio to an audio-capable model if one joins the stack.
+  - Constraints: no extra GPU resident time while speech models are idle; keep it optional per client.
+
 ---
 
 You are in a very good spot hardware-wise—your **RX 7900 XTX (24 GB VRAM, RDNA3 / `gfx1100`)** is actually right in the sweet spot for both **Qwen4-35B-A3B** (including fine-tunes like `Qwen4-35B-A3B-Unbound`) and **Inkling 2 Mini**. The main constraint to manage carefully is your **32 GB DDR4 RAM** (not your VRAM), and the fact that you’re on **AMD RDNA3**, which immediately rules out some NVIDIA-only formats.
