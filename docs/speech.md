@@ -190,7 +190,7 @@ The LLM backend flags point HF at the OMP adapter:
 --responses_api_stream
 ```
 
-No API key is required for the loopback adapter. The adapter ignores HF's tool definitions and Open WebUI instructions, so voice turns go directly to the persistent OMP session with its appended voice prompt. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`. The unit runs `configs/run-speech-omp-proxy.sh`, which sources the file with shell syntax before `exec`, so `export KEY=value` lines work and systemd never logs their contents. Never commit that file.
+No API key is required for the loopback adapter. The adapter ignores HF's tool definitions and Open WebUI instructions, so voice turns go directly to the persistent OMP session with its appended voice prompt. The prompt asks for short, natural spoken sentences, plain words without markdown or tool narration, and treats repeated or garbled transcripts as speech-to-text noise rather than echo to comment on. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`. The unit runs `configs/run-speech-omp-proxy.sh`, which sources the file with shell syntax before `exec`, so `export KEY=value` lines work and systemd never logs their contents. Never commit that file.
 
 Open WebUI Admin Settings -> Audio -> Realtime should point at the Go shim, which proxies to HF:
 

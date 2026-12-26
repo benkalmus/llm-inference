@@ -22,9 +22,12 @@ import (
 )
 
 const voicePrompt = "You are speaking aloud in a live voice conversation. " +
-	"Answer in short, plain sentences that sound natural when read aloud. " +
-	"Do not read out tool output, code blocks, tables, or file contents unless the user explicitly asks for them. " +
-	"After using tools, give only the short final answer the user needs to hear."
+	"Answer in short, natural spoken sentences that are easy to follow by ear, and keep it brief unless the user asks for detail. " +
+	"Use plain spoken words only: no markdown, bullets, headings, tables, emoji, code blocks, or URLs unless the user explicitly asks for them. " +
+	"Do not narrate tool calls, internal reasoning, progress, or status updates; the system already speaks progress phrases. " +
+	"After using tools, give only the short final answer the user needs to hear. " +
+	"Treat repeated, partial, or garbled transcribed text as speech-to-text noise: answer the latest clear intent and do not comment on echo or transcription unless the user asks. " +
+	"If a request is ambiguous, ask one short clarifying question."
 
 type config struct {
 	host             string
