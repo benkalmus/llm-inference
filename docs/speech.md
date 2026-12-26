@@ -9,8 +9,10 @@ Local speech for omp, Open WebUI, and Paseo runs on cachyos. opti no longer runs
 | `speaches` | cachyos Docker | `0.0.0.0:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
 | `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
 | `speech-tts-proxy.service` | cachyos systemd user | `0.0.0.0:8003` | Local custom TTS cleanup proxy in front of llama-swap |
+| `speech-omp-proxy.service` | cachyos systemd user | `127.0.0.1:8766` | OMP Chat Completions adapter for the HF realtime voice server |
+| `speech-realtime.service` | cachyos systemd user | `192.168.100.19:8765` | Hugging Face speech-to-speech realtime server for Open WebUI voice |
 
-WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback.
+WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback. The HF realtime server listens on `192.168.100.19:8765` without its own authentication so the Open WebUI container on opti can reach it. Keep Open WebUI authentication enabled.
 
 ### Why each service exists
 
@@ -130,7 +132,23 @@ What the adapter owns:
 
 ### HF server flags
 
-Keep the existing HF STT/TTS flags and replace the LLM backend flags with:
+`configs/speech-realtime.service` runs the Hugging Face speech-to-speech checkout at `~/repos/speech-to-speech` with its existing `.venv`. It listens on `192.168.100.19:8765` with two pipelines and `--stream_batch_sentences 1`, and keeps HF's STT and TTS on the local speech stack:
+
+```sh
+--stt openai \
+--openai_stt_base_url http://127.0.0.1:9900/v1 \
+--openai_stt_api_key= \
+--openai_stt_model cohere-transcribe-2.0 \
+--openai_stt_response_format json \
+--tts openai \
+--openai_tts_base_url http://127.0.0.1:8003/v1 \
+--openai_tts_api_key= \
+--openai_tts_model Qwen3-TTS-12Hz-1.7B-CustomVoice \
+--openai_tts_voice aiden \
+--openai_tts_response_format wav
+```
+
+The LLM backend flags point HF at the OMP adapter:
 
 ```sh
 --llm_backend chat-completions \
@@ -139,22 +157,37 @@ Keep the existing HF STT/TTS flags and replace the LLM backend flags with:
 --responses_api_stream
 ```
 
-No API key is required for the loopback adapter. Leave Open WebUI's Realtime provider pointed at HF. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`, which the tracked unit loads when present. Never commit that file.
+No API key is required for the loopback adapter. The adapter ignores HF's tool definitions and Open WebUI instructions, so voice turns go directly to the persistent OMP session with its appended voice prompt. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`, which the adapter unit loads when present. Never commit that file.
+
+Open WebUI Admin Settings -> Audio -> Realtime should point at HF:
+
+| Setting | Value |
+|---|---|
+| Enabled | on |
+| Provider | `openai` |
+| Auth type | `api_key` |
+| API base URL | `http://192.168.100.19:8765/v1` |
+| API key | any nonempty dummy value, for example `speech-local` |
+| Model | `omp` (HF ignores the query parameter) |
+| Voice | `aiden` |
+| Transcription model | `cohere-transcribe-2.0` |
 
 Optional adapter flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), and `--heartbeat-interval <seconds>` changes the SSE keepalive interval. The default model id advertised to HF is `omp`.
 
 ### Service and checks
 
-`configs/speech-omp-proxy.service` is tracked but not installed automatically:
+`configs/speech-omp-proxy.service` and `configs/speech-realtime.service` are tracked. Install and start them:
 
 ```sh
-ln -s ~/repos/llm-inference/configs/speech-omp-proxy.service ~/.config/systemd/user/
+ln -sfn ~/repos/llm-inference/configs/speech-omp-proxy.service ~/.config/systemd/user/
+ln -sfn ~/repos/llm-inference/configs/speech-realtime.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now speech-omp-proxy.service
+systemctl --user enable --now speech-omp-proxy.service speech-realtime.service
 curl http://127.0.0.1:8766/health
+curl http://192.168.100.19:8765/v1/pool
 ```
 
-The adapter listens on loopback only. Anyone who can use the Open WebUI/HF voice front end can ask OMP to run tools on this machine. Keep Open WebUI authentication enabled.
+`speech-realtime.service` expects the HF checkout and virtualenv at `~/repos/speech-to-speech`, and starts `llama-swap.service` and `speech-tts-proxy.service` when they are not already running. The adapter listens on loopback only. Anyone who can reach the LAN-bound HF server can ask OMP to run tools on this machine. Keep Open WebUI authentication enabled.
 
 Tests:
 
@@ -178,8 +211,8 @@ It only runs in the main interactive omp session, not subagents. Phrases are cac
 
 ```sh
 docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml ps
-systemctl --user status llama-swap.service speech-tts-proxy.service
-journalctl --user -u llama-swap.service -u speech-tts-proxy.service -f
+systemctl --user status llama-swap.service speech-tts-proxy.service speech-omp-proxy.service speech-realtime.service
+journalctl --user -u llama-swap.service -u speech-tts-proxy.service -u speech-omp-proxy.service -u speech-realtime.service -f
 ```
 
 To use the Kokoro fallback, start Speaches with `docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml up -d`, stop `speech-tts-proxy.service`, and point omp and Paseo TTS at `http://100.64.0.1:8002/v1` and Open WebUI TTS at `http://192.168.100.19:8002/v1` with model `speaches-ai/Kokoro-82M-v1.0-ONNX` and voice `am_michael`.
@@ -195,4 +228,6 @@ curl http://192.168.100.19:8003/health  # Open WebUI LAN
 curl http://100.64.0.1:8003/health      # omp/Paseo Tailscale
 curl http://192.168.100.19:8003/v1/models
 curl http://192.168.100.19:9900/running
+curl http://127.0.0.1:8766/health        # OMP adapter, cachyos loopback
+curl http://192.168.100.19:8765/v1/pool   # HF realtime server, LAN
 ```

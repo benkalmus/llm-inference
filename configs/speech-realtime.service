@@ -1,0 +1,36 @@
+[Unit]
+Description=Hugging Face speech-to-speech realtime server for Open WebUI
+After=network-online.target speech-omp-proxy.service llama-swap.service speech-tts-proxy.service
+Wants=network-online.target speech-omp-proxy.service llama-swap.service speech-tts-proxy.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+ExecStart=%h/repos/speech-to-speech/.venv/bin/speech-to-speech serve \
+  --host 192.168.100.19 \
+  --port 8765 \
+  --num_pipelines 2 \
+  --stt openai \
+  --openai_stt_base_url http://127.0.0.1:9900/v1 \
+  --openai_stt_api_key= \
+  --openai_stt_model cohere-transcribe-2.0 \
+  --openai_stt_response_format json \
+  --tts openai \
+  --openai_tts_base_url http://127.0.0.1:8003/v1 \
+  --openai_tts_api_key= \
+  --openai_tts_model Qwen3-TTS-12Hz-1.7B-CustomVoice \
+  --openai_tts_voice aiden \
+  --openai_tts_response_format wav \
+  --llm_backend chat-completions \
+  --model_name omp \
+  --responses_api_base_url http://127.0.0.1:8766/v1 \
+  --responses_api_stream \
+  --stream_batch_sentences 1 \
+  --enable_live_transcription
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
