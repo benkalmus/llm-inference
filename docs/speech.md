@@ -19,8 +19,8 @@ WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable fr
 
 The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
 
-- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q6_k --language en --voice ryan --instructions "Speak calmly in a warm, mature tone."`.
-- `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q6_k --language en`.
+- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q4_k --language en --voice ryan --instructions "Speak calmly in a warm, mature tone."`.
+- `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q4_k --language en`.
 
 Both speech entries are marked `unlisted: true` in `configs/llama-swap.yml`. They do not appear in llama-swap's `GET /v1/models`, so omp's `llama-cpp` discovery lists only chat models; they remain requestable by exact model ID for the clients below.
 
@@ -55,7 +55,7 @@ Clients:
 
 ## TTS model choice
 
-Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Dictation uses Cohere Transcribe 2 on the GPU.
+Qwen3-TTS 1.7B CustomVoice Q4_K is the active config for this card to reduce speech VRAM while keeping the 1.7B model. It runs on the RX 7900 XTX through speech.cpp Vulkan. Q6_K remains fetched on disk as the quality fallback; Q4_K weights are 1.33 GB versus 1.82 GB for Q6_K. Dictation uses Cohere Transcribe 2 on the GPU.
 
 The speech server uses voice `ryan` with the default instruction:
 
@@ -67,9 +67,9 @@ llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Co
 
 ## STT model choice
 
-Cohere Transcribe 2 Q6_K is the primary speech-to-text model. It runs on the RX 7900 XTX through speech.cpp Vulkan with `--language en` and is Apache 2.0 licensed.
+Cohere Transcribe 2 Q4_K is the active primary speech-to-text model. It runs on the RX 7900 XTX through speech.cpp Vulkan with `--language en` and is Apache 2.0 licensed. Q4_K reduces weights from 1.78 GB (Q6_K) to 1.22 GB; Q6_K remains on disk as the quality fallback.
 
-It has the best published English accuracy of the tested local models (4.97% average WER on the Open ASR Leaderboard, versus 6.15% for Qwen3-ASR 1.7B and 7.04% for Parakeet TDT 0.6B v3) and held up better on distant-microphone audio. Local speech.cpp measurements on two 8 second synthetic speech clips on the RX 7900 XTX:
+It has the best published English accuracy of the tested local models (4.97% average WER on the Open ASR Leaderboard, versus 6.15% for Qwen3-ASR 1.7B and 7.04% for Parakeet TDT 0.6B v3) and held up better on distant-microphone audio. Local speech.cpp measurements on two 8 second synthetic speech clips on the RX 7900 XTX (Q6_K benchmark; Q4_K active config has not been re-benchmarked yet):
 
 | Model | Local latency | Notes |
 |---|---:|---|

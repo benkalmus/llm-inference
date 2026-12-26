@@ -10,7 +10,7 @@
 
 ## Improved STT model benchmark
 - [ ] Benchmark alternatives to `cohere-transcribe-2.0` for the HF s2s `--stt openai` path on the user's phone/noisy recordings and technical terms.
-  - Current baseline: Cohere Transcribe 2.0, Apache 2.0, 1.8 GB Q6_K, strong overall WER and entity match; HF `--enable_live_transcription` re-uploads the growing utterance to `/v1/audio/transcriptions` for partials.
+  - Current baseline: Cohere Transcribe 2.0 Q4_K active (1.2 GB; Q6_K 1.8 GB retained as fallback), Apache 2.0, strong overall WER and entity match; HF `--enable_live_transcription` re-uploads the growing utterance to `/v1/audio/transcriptions` for partials.
   - Test first: Qwen3-ASR 1.7B Q6_K with a short technical prompt (speech.cpp/Vulkan), Granite Speech 5.0 2B Q8 with keyword biasing, and Whisper `large-v3` / `large-v3-turbo` (large-v3 had 87.31% VoiceCodeBench entity match versus Cohere's 87.8%, while turbo mean WER was 8.75% versus Cohere's 4.97%); Voxtral Mini 4B Realtime only if streaming responsiveness matters more than accuracy. SOV-Transcribe-1 does not fit 24 GB. Keep Cohere as default until benchmark evidence wins.
   - Benchmarks: Open ASR Leaderboard https://huggingface.co/spaces/hf-audio/open_asr_leaderboard; TheWhisper snapshot https://github.com/TheStageAI/TheWhisper/blob/main/benchmark/README.md; VoiceCodeBench https://besimple.ai/leaderboards/voice-code-bench and https://huggingface.co/blog/voice-code-bench.
 
