@@ -1,0 +1,262 @@
+package worker
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+const maxRequestBody = 1 << 20
+
+type createTaskRequest struct {
+	ChatID string `json:"chat_id"`
+	Prompt string `json:"prompt"`
+}
+
+type steerRequest struct {
+	Message string `json:"message"`
+}
+
+// ServeHTTP routes the worker HTTP API.
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch {
+	case path == "/health":
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	case path == "/v1/tasks":
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		s.handleCreate(w, r)
+	case strings.HasPrefix(path, "/v1/tasks/"):
+		s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+func (s *Service) handleTaskRoute(w http.ResponseWriter, r *http.Request, rest string) {
+	parts := strings.Split(rest, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	id := parts[0]
+	if len(parts) == 1 {
+		if !requireMethod(w, r, http.MethodGet) {
+			return
+		}
+		s.handleGet(w, id)
+		return
+	}
+	if len(parts) != 2 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	s.routeTaskAction(w, r, id, parts[1])
+}
+
+func (s *Service) routeTaskAction(w http.ResponseWriter, r *http.Request, id, action string) {
+	switch action {
+	case "events":
+		if requireMethod(w, r, http.MethodGet) {
+			s.handleEvents(w, r, id)
+		}
+	case "cancel":
+		if requireMethod(w, r, http.MethodPost) {
+			s.handleCancel(w, id)
+		}
+	case "steer":
+		if requireMethod(w, r, http.MethodPost) {
+			s.handleSteer(w, r, id)
+		}
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	return false
+}
+
+func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) {
+	var request createTaskRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	task, err := s.CreateTask(request.ChatID, request.Prompt)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalid):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrClosed):
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Service) handleGet(w http.ResponseWriter, id string) {
+	task, ok := s.GetTask(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Service) handleCancel(w http.ResponseWriter, id string) {
+	task, err := s.CancelTask(id)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, ErrConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Service) handleSteer(w http.ResponseWriter, r *http.Request, id string) {
+	var request steerRequest
+	if err := decodeJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	accepted, err := s.SteerTask(r.Context(), id, request.Message)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, ErrConflict):
+			writeError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, ErrInvalid):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"accepted": accepted})
+}
+
+func (s *Service) handleEvents(w http.ResponseWriter, r *http.Request, id string) {
+	stream, ok := s.streamState(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming is not supported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	if err := writeSSE(w, flusher, stream.event); err != nil {
+		return
+	}
+	if stream.terminal {
+		return
+	}
+	s.followEvents(w, r, flusher, id, stream.index, stream.notify)
+}
+
+func (s *Service) followEvents(
+	w http.ResponseWriter,
+	r *http.Request,
+	flusher http.Flusher,
+	id string,
+	index int,
+	notify <-chan struct{},
+) {
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-notify:
+		}
+		events, nextIndex, nextNotify, terminal, found := s.eventsAfter(id, index)
+		if !found || !writeEvents(w, flusher, events) {
+			return
+		}
+		index = nextIndex
+		notify = nextNotify
+		if terminal {
+			return
+		}
+	}
+}
+
+func writeEvents(w http.ResponseWriter, flusher http.Flusher, events []Event) bool {
+	for _, event := range events {
+		if err := writeSSE(w, flusher, event); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func writeSSE(w http.ResponseWriter, flusher http.Flusher, event Event) error {
+	encoded, err := json.Marshal(event.Task)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event.Kind, encoded); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func decodeJSON(r *http.Request, target any) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
+	if err != nil {
+		return errors.New("could not read request body")
+	}
+	if len(body) == 0 {
+		return errors.New("request body must be a JSON object")
+	}
+	if len(body) > maxRequestBody {
+		return errors.New("request body is too large")
+	}
+	if err := json.Unmarshal(body, target); err != nil {
+		return errors.New("request body must be valid JSON")
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}

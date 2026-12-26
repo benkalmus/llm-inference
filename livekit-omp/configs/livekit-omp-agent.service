@@ -1,0 +1,23 @@
+[Unit]
+Description=LiveKit conversational voice agent backed by OMP
+After=network-online.target voice-omp-worker.service
+Wants=network-online.target voice-omp-worker.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/llm-inference/livekit-omp
+Environment=LIVEKIT_URL=ws://127.0.0.1:7880
+Environment=LIVEKIT_API_KEY=devkey
+Environment=LIVEKIT_API_SECRET=secret
+Environment=OMP_WORKER_URL=http://127.0.0.1:8770
+ExecStart=%h/repos/llm-inference/configs/run-speech-omp-proxy.sh \
+  %h/.config/speech-realtime.env \
+  %h/repos/llm-inference/livekit-omp/.venv/bin/python \
+  -m livekit_omp.agent start
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

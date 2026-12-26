@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import aiohttp
+
+
+class WorkerError(RuntimeError):
+    pass
+
+
+class WorkerClient:
+    """Async client for the local Go OMP worker task API."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        poll_interval: float = 0.25,
+        request_timeout: float = 30.0,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._poll_interval = poll_interval
+        self._request_timeout = request_timeout
+        self._session: aiohttp.ClientSession | None = None
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            timeout = aiohttp.ClientTimeout(total=self._request_timeout)
+            self._session = aiohttp.ClientSession(timeout=timeout)
+        return self._session
+
+    async def close(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+        self._session = None
+
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+    ) -> tuple[int, Any]:
+        session = self._get_session()
+        async with session.request(method, f"{self._base_url}{path}", json=payload) as response:
+            text = await response.text()
+            try:
+                body = await response.json(content_type=None)
+            except Exception:
+                body = text
+            return response.status, body
+
+    async def create_task(self, chat_id: str, prompt: str) -> str:
+        status, body = await self._request_json(
+            "POST", "/v1/tasks", {"chat_id": chat_id, "prompt": prompt}
+        )
+        if status != 202:
+            raise WorkerError(f"create task failed ({status}): {body}")
+        task_id = body.get("task_id") if isinstance(body, dict) else None
+        if not isinstance(task_id, str) or not task_id:
+            raise WorkerError(f"create task response missing task_id: {body}")
+        return task_id
+
+    async def get_task(self, task_id: str) -> dict[str, Any]:
+        status, body = await self._request_json("GET", f"/v1/tasks/{task_id}")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"get task failed ({status}): {body}")
+        return body
+
+    async def cancel_task(self, task_id: str) -> dict[str, Any]:
+        status, body = await self._request_json("POST", f"/v1/tasks/{task_id}/cancel")
+        if status not in (200, 202):
+            raise WorkerError(f"cancel task failed ({status}): {body}")
+        return body if isinstance(body, dict) else {}
+
+    async def steer_task(self, task_id: str, message: str) -> bool:
+        status, body = await self._request_json(
+            "POST", f"/v1/tasks/{task_id}/steer", {"message": message}
+        )
+        if status not in (200, 202):
+            raise WorkerError(f"steer task failed ({status}): {body}")
+        return bool(isinstance(body, dict) and body.get("accepted"))
+
+    async def wait_task(self, task_id: str) -> str:
+        terminal_states = {"completed", "failed", "cancelled"}
+        while True:
+            task = await self.get_task(task_id)
+            state = task.get("state")
+            if state in terminal_states:
+                if state == "completed":
+                    result = task.get("result", "")
+                    return result if isinstance(result, str) else str(result)
+                error = task.get("error") or state
+                raise WorkerError(f"task {state}: {error}")
+            await asyncio.sleep(self._poll_interval)
+
+    async def run_task(self, chat_id: str, prompt: str) -> str:
+        task_id = await self.create_task(chat_id, prompt)
+        try:
+            return await self.wait_task(task_id)
+        except asyncio.CancelledError:
+            cancel = asyncio.create_task(self.cancel_task(task_id))
+            await asyncio.shield(cancel)
+            raise

@@ -1,0 +1,14 @@
+[project]
+name = "livekit-omp"
+version = "0.1.0"
+description = "LiveKit conversational voice agent with asynchronous OMP worker tools"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.14.0",
+    "livekit-agents>=1.9.7",
+    "livekit-plugins-openai>=1.9.7",
+    "livekit-plugins-silero>=1.9.7",
+]
+
+[tool.uv]
+package = false

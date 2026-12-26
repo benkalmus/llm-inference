@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 speech-omp-proxy/speech-omp-proxy
+speech-omp-proxy/voice-omp-worker
+livekit-omp/.venv/
+livekit-omp/.pytest_cache/

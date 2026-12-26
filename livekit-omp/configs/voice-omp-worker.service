@@ -1,0 +1,24 @@
+[Unit]
+Description=Asynchronous OMP worker for the LiveKit voice backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+ExecStart=%h/repos/llm-inference/configs/run-speech-omp-proxy.sh \
+  %h/.config/speech-realtime.env \
+  %h/repos/llm-inference/speech-omp-proxy/voice-omp-worker \
+  --listen 127.0.0.1:8770 \
+  --omp-bin /home/linuxbrew/.linuxbrew/bin/omp \
+  --omp-cwd %h \
+  --omp-config %h/repos/llm-inference/configs/voice-omp-overlay.yml \
+  --omp-model openrouter/deepseek/deepseek-v4.1-flash-1214 \
+  --session-map %h/.local/state/livekit-omp/sessions.json
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
