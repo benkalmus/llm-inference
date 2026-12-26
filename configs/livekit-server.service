@@ -1,0 +1,19 @@
+[Unit]
+Description=LiveKit server for OMP voice
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/livekit-omp.env
+ExecStart=/home/benkalmus/.local/bin/livekit-server \
+  --bind 100.64.0.1 \
+  --node-ip 100.64.0.1 \
+  --udp-port 7882
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

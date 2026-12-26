@@ -6,12 +6,13 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/repos/llm-inference/speech-omp-proxy
+EnvironmentFile=-%h/.config/livekit-omp.env
 ExecStart=%h/repos/llm-inference/configs/run-speech-omp-proxy.sh \
   %h/.config/speech-realtime.env \
   %h/repos/llm-inference/speech-omp-proxy/livekit-bridge \
   --listen 192.168.100.19:8780 \
   --token-listen 100.64.0.1:8781 \
-  --livekit-url ws://127.0.0.1:7880
+  --livekit-url ws://100.64.0.1:7880
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
