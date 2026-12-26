@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	maxMessageSize     = 4 << 20
-	echoPlaybackMargin = 2 * time.Second
-	recentSpeechLimit  = 4000
+	maxMessageSize         = 4 << 20
+	recentSpeechLimit      = 4000
+	maxHiddenFollowUpChain = 3
 )
+
+var echoPlaybackMargin = 5 * time.Second
 
 // Steerer accepts advice for the active OMP run and reports whether it is busy.
 type Steerer interface {
@@ -96,18 +98,19 @@ type session struct {
 	clientWriteMu   sync.Mutex
 	upstreamWriteMu sync.Mutex
 
-	mu                 sync.Mutex
-	activeResponses    map[string]struct{}
-	awaitingResponse   bool
-	hiddenItems        map[string]struct{}
-	interruptItems     map[string]struct{}
-	pendingFollowUps   []string
-	responseSpeech     map[string]string
-	responseAudio      map[string]int
-	responseFirstAudio map[string]time.Time
-	recentAssistant    string
-	echoGuardUntil     time.Time
-	counter            atomic.Uint64
+	mu                  sync.Mutex
+	activeResponses     map[string]struct{}
+	awaitingResponse    bool
+	hiddenItems         map[string]string
+	hiddenFollowUpChain int
+	interruptItems      map[string]struct{}
+	pendingFollowUps    []string
+	responseSpeech      map[string]string
+	responseAudio       map[string]int
+	responseFirstAudio  map[string]time.Time
+	recentAssistant     string
+	echoGuardUntil      time.Time
+	counter             atomic.Uint64
 }
 
 func newSession(agent Steerer, client *websocket.Conn, upstream *websocket.Conn) *session {
@@ -116,7 +119,7 @@ func newSession(agent Steerer, client *websocket.Conn, upstream *websocket.Conn)
 		client:             client,
 		upstream:           upstream,
 		activeResponses:    make(map[string]struct{}),
-		hiddenItems:        make(map[string]struct{}),
+		hiddenItems:        make(map[string]string),
 		interruptItems:     make(map[string]struct{}),
 		responseSpeech:     make(map[string]string),
 		responseAudio:      make(map[string]int),
@@ -198,6 +201,7 @@ func (s *session) handleResponseCreate(payload []byte) {
 			return
 		}
 	}
+	s.resetHiddenFollowUpChain()
 	s.mu.Lock()
 	s.awaitingResponse = true
 	s.mu.Unlock()
@@ -295,10 +299,11 @@ func (s *session) handleSpeechStarted(payload []byte) {
 		s.writeClientRaw(payload)
 		return
 	}
+	now := time.Now()
 	s.mu.Lock()
-	inResponse := len(s.activeResponses) > 0 || s.awaitingResponse || time.Now().Before(s.echoGuardUntil)
+	inResponse := len(s.activeResponses) > 0 || s.awaitingResponse || now.Before(s.echoGuardUntil)
 	if inResponse {
-		s.hiddenItems[event.ItemID] = struct{}{}
+		s.hiddenItems[event.ItemID] = s.echoAssistantTextLocked(now)
 	}
 	s.mu.Unlock()
 	if inResponse {
@@ -333,14 +338,21 @@ func (s *session) handleTranscriptionCompleted(payload []byte) {
 		s.writeClientRaw(payload)
 		return
 	}
-	hidden := s.takeHiddenItem(event.ItemID)
+	capturedReference, hidden := s.takeHiddenItem(event.ItemID)
 	text := strings.TrimSpace(event.Transcript)
-	if s.isEcho(text) {
+	reference := s.echoReferenceForCompletion(capturedReference, time.Now())
+	analysis := analyzeEcho(text, reference)
+	if analysis.full {
 		s.logf("realtime: dropped assistant echo item=%s chars=%d", event.ItemID, len(text))
 		s.deleteUpstreamItem(event.ItemID)
 		return
 	}
+	if analysis.mixed {
+		s.handleMixedUtterance(event.ItemID, payload, hidden, analysis.remainder)
+		return
+	}
 	if IsInterrupt(text) {
+		s.resetHiddenFollowUpChain()
 		s.handleInterrupt(event.ItemID, payload)
 		return
 	}
@@ -348,6 +360,7 @@ func (s *session) handleTranscriptionCompleted(payload []byte) {
 		s.handleHiddenUtterance(event.ItemID, text)
 		return
 	}
+	s.resetHiddenFollowUpChain()
 	s.writeClientRaw(payload)
 }
 
@@ -357,7 +370,7 @@ func (s *session) handleTranscriptionFailed(payload []byte) {
 		s.writeClientRaw(payload)
 		return
 	}
-	if s.takeHiddenItem(event.ItemID) {
+	if _, hidden := s.takeHiddenItem(event.ItemID); hidden {
 		s.deleteUpstreamItem(event.ItemID)
 		return
 	}
@@ -365,6 +378,7 @@ func (s *session) handleTranscriptionFailed(payload []byte) {
 }
 
 func (s *session) handleInterrupt(itemID string, payload []byte) {
+	s.resetHiddenFollowUpChain()
 	pending := s.markInterrupt(itemID)
 	s.writeClientRaw(payload)
 	s.deleteUpstreamItem(itemID)
@@ -390,10 +404,73 @@ func (s *session) handleHiddenUtterance(itemID string, text string) {
 		}
 	}
 	s.mu.Lock()
+	if s.hiddenFollowUpChain >= maxHiddenFollowUpChain {
+		s.mu.Unlock()
+		s.logf("realtime: suppressed hidden follow-up after %d consecutive hidden turns item=%s", maxHiddenFollowUpChain, itemID)
+		s.deleteUpstreamItem(itemID)
+		return
+	}
 	s.pendingFollowUps = append(s.pendingFollowUps, itemID)
+	s.hiddenFollowUpChain++
 	s.mu.Unlock()
 	s.logf("realtime: queued hidden follow-up item=%s chars=%d", itemID, len(text))
 	s.maybeTriggerFollowUp()
+}
+
+func (s *session) handleMixedUtterance(itemID string, original []byte, hidden bool, remainder string) {
+	clean := strings.TrimSpace(remainder)
+	s.logf("realtime: stripped assistant echo from mixed utterance item=%s remainder_chars=%d", itemID, len(clean))
+	if clean == "" {
+		s.deleteUpstreamItem(itemID)
+		return
+	}
+	if IsInterrupt(clean) {
+		s.resetHiddenFollowUpChain()
+		s.handleInterrupt(itemID, rewriteTranscriptPayload(original, clean))
+		return
+	}
+	newItemID := fmt.Sprintf("item_voice_%d", s.counter.Add(1))
+	s.replaceUpstreamItem(itemID, newItemID, clean)
+	if hidden {
+		s.handleHiddenUtterance(newItemID, clean)
+		return
+	}
+	s.resetHiddenFollowUpChain()
+	s.writeClientRaw(rewriteTranscriptPayload(original, clean))
+}
+
+func (s *session) replaceUpstreamItem(oldItemID string, newItemID string, text string) {
+	s.deleteUpstreamItem(oldItemID)
+	s.writeUpstreamJSON(map[string]any{
+		"type": "conversation.item.create",
+		"item": map[string]any{
+			"id":   newItemID,
+			"type": "message",
+			"role": "user",
+			"content": []any{
+				map[string]any{"type": "input_text", "text": text},
+			},
+		},
+	})
+}
+
+func rewriteTranscriptPayload(payload []byte, transcript string) []byte {
+	var event map[string]any
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return payload
+	}
+	event["transcript"] = transcript
+	encoded, err := json.Marshal(event)
+	if err != nil {
+		return payload
+	}
+	return encoded
+}
+
+func (s *session) resetHiddenFollowUpChain() {
+	s.mu.Lock()
+	s.hiddenFollowUpChain = 0
+	s.mu.Unlock()
 }
 
 type speechEvent struct {
@@ -487,11 +564,7 @@ func (s *session) finishResponseSpeechLocked(responseID string) {
 		if remaining < 0 {
 			remaining = 0
 		}
-		guard := remaining + echoPlaybackMargin
-		if guard > 30*time.Second {
-			guard = 30 * time.Second
-		}
-		s.echoGuardUntil = time.Now().Add(guard)
+		s.echoGuardUntil = time.Now().Add(remaining + echoPlaybackMargin)
 	}
 	delete(s.responseSpeech, responseID)
 	delete(s.responseAudio, responseID)
@@ -502,20 +575,29 @@ func audioDuration(audioBytes int) time.Duration {
 	return time.Duration(float64(audioBytes) / 48000 * float64(time.Second))
 }
 
-func (s *session) isEcho(text string) bool {
-	if strings.TrimSpace(text) == "" {
-		return false
+func (s *session) echoReferenceForCompletion(captured string, now time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current := s.echoAssistantTextLocked(now); current != "" {
+		return current
 	}
-	assistantText := s.echoAssistantText(time.Now())
-	if assistantText == "" {
-		return false
+	if captured == "" {
+		return ""
 	}
-	return transcriptMatchesAssistant(text, assistantText)
+	recent := strings.TrimSpace(s.recentAssistant)
+	if recent != "" && strings.Contains(" "+normalizePhrase(recent)+" ", " "+normalizePhrase(captured)+" ") {
+		return recent
+	}
+	return captured
 }
 
 func (s *session) echoAssistantText(now time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.echoAssistantTextLocked(now)
+}
+
+func (s *session) echoAssistantTextLocked(now time.Time) string {
 	speech := s.activeAudioSpeechLocked(now)
 	if now.Before(s.echoGuardUntil) {
 		recent := strings.TrimSpace(s.recentAssistant)
@@ -546,32 +628,6 @@ func (s *session) activeAudioSpeechLocked(now time.Time) string {
 	return ""
 }
 
-func transcriptMatchesAssistant(transcript, assistant string) bool {
-	transcriptPhrase := normalizePhrase(transcript)
-	assistantPhrase := normalizePhrase(assistant)
-	if transcriptPhrase == "" || assistantPhrase == "" {
-		return false
-	}
-	if strings.Contains(" "+assistantPhrase+" ", " "+transcriptPhrase+" ") {
-		return true
-	}
-	transcriptWords := strings.Fields(transcriptPhrase)
-	if len(transcriptWords) < 2 {
-		return false
-	}
-	assistantWords := make(map[string]struct{})
-	for _, word := range strings.Fields(assistantPhrase) {
-		assistantWords[word] = struct{}{}
-	}
-	matched := 0
-	for _, word := range transcriptWords {
-		if _, found := assistantWords[word]; found {
-			matched++
-		}
-	}
-	return float64(matched)/float64(len(transcriptWords)) >= 0.65
-}
-
 func (s *session) maybeTriggerFollowUp() {
 	s.mu.Lock()
 	if len(s.pendingFollowUps) == 0 || len(s.activeResponses) > 0 || s.awaitingResponse {
@@ -595,14 +651,15 @@ func (s *session) markInterrupt(itemID string) []string {
 	return pending
 }
 
-func (s *session) takeHiddenItem(itemID string) bool {
+func (s *session) takeHiddenItem(itemID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, found := s.hiddenItems[itemID]; !found {
-		return false
+	reference, found := s.hiddenItems[itemID]
+	if !found {
+		return "", false
 	}
 	delete(s.hiddenItems, itemID)
-	return true
+	return reference, true
 }
 
 func (s *session) isHiddenItem(itemID string) bool {
