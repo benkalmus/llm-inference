@@ -1,5 +1,18 @@
 # TODO
 
+## Resume voice session across Open WebUI calls
+- [ ] Map Open WebUI `chat_id` to a persistent OMP session UUID so stopping and restarting a call resumes the same OMP session and context.
+  - Forward `chat_id` from the Open WebUI backend (durable Dockerfile patch with pinned base) to the Go shim, or use the Open WebUI chat snapshot only as fallback identity. Never inject the snapshot JSON as an OMP system prompt.
+  - Use OMP `--session-id`/`--resume` or RPC `new_session`/`switch_session` with the UUID; `autoResume` (cwd-latest) is false by default and unsuitable for the shared `~` cwd.
+
+## Audio-native and sound understanding (deferred)
+- [ ] Deferred: let a model hear tone/background noises via an audio-capable model. HF `--stt none --llm_backend chat-completions` sends completed VAD segments as `input_audio` WAV to an audio-input model, but emits no user transcripts, needs a chat-completions audio model, keeps only the most recent audio turn by default, and is not a drop-in for the transcript-driven shim or text-only OMP adapter. Revisit if audio LLM cost falls; possible shape is STT + audio branch or a `/live`-style voice front-end delegating to OMP.
+
+## Improved STT model benchmark
+- [ ] Benchmark alternatives to `cohere-transcribe-2.0` for the HF s2s `--stt openai` path on the user's phone/noisy recordings and technical terms.
+  - Current baseline: Cohere Transcribe 2.0, Apache 2.0, 1.8 GB Q6_K, strong overall WER and entity match; HF `--enable_live_transcription` re-uploads the growing utterance to `/v1/audio/transcriptions` for partials.
+  - Test first: Qwen3-ASR 1.7B Q6_K with a short technical prompt (speech.cpp/Vulkan) and Granite Speech 5.0 2B Q8 with keyword biasing; Voxtral Mini 4B Realtime only if streaming responsiveness matters more than accuracy. SOV-Transcribe-1 does not fit 24 GB. Keep Cohere as default until benchmark evidence wins.
+
 ## Voice realtime progress narration
 - [ ] Emit reassuring progress speech from the Go OMP adapter while an OMP turn runs.
   - Current gap: streaming Chat Completions sends only SSE keepalive comments until the final OMP reply, so HF has no text delta to synthesize.
