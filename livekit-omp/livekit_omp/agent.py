@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 
 from livekit.agents import (
     Agent,
@@ -33,6 +34,40 @@ Use cancel_omp_task to stop the current background task and steer_omp_task to pa
 The OMP worker keeps one persistent session per chat across reconnects. It remembers earlier tasks and messages even when this voice session's chat history is new. When the user refers to earlier work, call omp_task to ask the OMP session instead of claiming there is no prior context. Call omp_task when the user explicitly asks you to use the OMP task tool.
 Keep replies short and easy to follow by ear. Do not use markdown, bullets, code formatting, or tool narration.
 """
+
+# Overlap utterances that cut the agent off. A phrase only fires when the whole
+# utterance is that phrase plus at most two extra words, so the same words
+# spoken mid-sentence ("so we should stop there for now") never interrupt.
+STOP_PHRASES = (
+    "stop",
+    "stop that",
+    "stop it",
+    "cancel",
+    "cancel that",
+    "cancel the task",
+    "never mind",
+    "nevermind",
+    "be quiet",
+    "shut up",
+    "hold on",
+    "enough",
+)
+
+
+def is_stop_command(text: str) -> bool:
+    """Return whether text is a standalone stop command rather than prose containing one."""
+    normalized = re.sub(r"[^a-z0-9 ]+", " ", text.lower()).strip()
+    words = normalized.split()
+    if not words:
+        return False
+    for phrase in STOP_PHRASES:
+        phrase_words = phrase.split()
+        if len(words) < len(phrase_words):
+            continue
+        if words[: len(phrase_words)] == phrase_words and len(words) <= len(phrase_words) + 2:
+            return True
+    return False
+
 
 ASYNC_TOOL_HANDLING = {
     "async_options": {
@@ -100,6 +135,79 @@ class VoiceAgent(Agent):
         if accepted:
             return "Sent that guidance to the background task."
         return "The background task could not accept steering right now."
+
+
+class OverlapRouter:
+    """Routes user speech that overlaps agent speech instead of letting it interrupt."""
+
+    MAX_ASIDES = 3
+
+    def __init__(self, session: AgentSession, agent: "VoiceAgent", worker: WorkerClient) -> None:
+        self._session = session
+        self._agent = agent
+        self._worker = worker
+        self._agent_speaking = False
+        self._pending_asides: list[str] = []
+        session.on("agent_state_changed", self._on_agent_state)
+        session.on("user_input_transcribed", self._on_user_transcript)
+        session.on("conversation_item_added", self._on_conversation_item)
+
+    def _on_agent_state(self, event) -> None:
+        # "thinking" counts as busy: the framework also commits and skips replies
+        # for user turns that land while generation is in flight.
+        self._agent_speaking = event.new_state in ("speaking", "thinking")
+
+    def _on_user_transcript(self, event) -> None:
+        if not event.is_final or not self._agent_speaking:
+            return
+        text = event.transcript.strip()
+        if not text:
+            return
+        asyncio.create_task(self._route_user_speech(text))
+
+    async def _route_user_speech(self, text: str) -> None:
+        try:
+            if is_stop_command(text):
+                # Interruption is disabled session-wide, so the handle refuses a
+                # soft interrupt; force is the only way a stop keyword cuts in.
+                await self._session.interrupt(force=True)
+                return
+            task_id = self._agent._active_task_id
+            if task_id:
+                accepted = False
+                try:
+                    accepted = await self._worker.steer_task(task_id, text)
+                except WorkerError:
+                    logger.warning("steer rejected chat task=%s", task_id, exc_info=True)
+                if accepted:
+                    return
+            self._queue_aside(text)
+        except Exception:
+            logger.warning("overlap routing failed", exc_info=True)
+
+    def _queue_aside(self, text: str) -> None:
+        # Drop the oldest when full so one stale entry can never block later asides.
+        if len(self._pending_asides) >= self.MAX_ASIDES:
+            self._pending_asides.pop(0)
+        self._pending_asides.append(text)
+
+    def _on_conversation_item(self, event) -> None:
+        item = getattr(event, "item", None)
+        if getattr(item, "role", "") != "user":
+            return
+        text = (getattr(item, "text_content", None) or "").strip()
+        if text not in self._pending_asides:
+            return
+        self._pending_asides.remove(text)
+        asyncio.create_task(self._flush_asides(item))
+
+    async def _flush_asides(self, item) -> None:
+        # The framework commits the aside and skips its reply; answer once the
+        # session is idle and the commit is still the last unanswered user message.
+        await self._session.wait_for_idle()
+        items = self._agent.chat_ctx.items
+        if items and items[-1] is item:
+            await self._session.generate_reply()
 
 
 def log_conversation_item(event) -> None:
@@ -190,8 +298,17 @@ def build_session(settings: Settings) -> AgentSession:
         stt=stt,
         llm=llm,
         tts=tts,
-        vad=silero.VAD.load(),
+        vad=silero.VAD.load(min_silence_duration=0.4),
         tool_handling=ASYNC_TOOL_HANDLING,
+        aec_warmup_duration=1.0,
+        turn_handling={
+            "interruption": {
+                "enabled": False,
+                # Keep real mic audio flowing to STT while the agent speaks so the
+                # overlap router still sees transcripts instead of silence frames.
+                "discard_audio_if_uninterruptible": False,
+            },
+        },
     )
 
 
@@ -207,7 +324,9 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     )
     ctx.add_shutdown_callback(worker.close)
 
+    agent = VoiceAgent(chat_id, worker)
     session = build_session(settings)
+    OverlapRouter(session, agent, worker)  # subscribes overlap handlers to the session
     publisher = register_voice_events(session, ctx.room)
 
     @session.on("close")
@@ -218,7 +337,7 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
         ctx.shutdown(reason=f"session closed: {reason}")
 
     room_options = RoomOptions(close_on_disconnect=True, delete_room_on_close=True)
-    await session.start(agent=VoiceAgent(chat_id, worker), room=ctx.room, room_options=room_options)
+    await session.start(agent=agent, room=ctx.room, room_options=room_options)
     logger.info("LiveKit voice agent ready chat_id=%s", chat_id)
 
 

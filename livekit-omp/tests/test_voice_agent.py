@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from livekit_omp.agent import VoiceAgent
+from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command
 from livekit_omp.worker_client import WorkerError
 
 
@@ -99,6 +99,118 @@ class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await agent.cancel_omp_task(ctx), "There is no running background task.")
         self.assertEqual(await agent.steer_omp_task(ctx, "hurry"), "There is no running background task.")
+
+
+class FakeSession:
+    def __init__(self) -> None:
+        self.handlers: dict[str, list] = {}
+        self.interrupted: list[bool] = []
+        self.idle_waits = 0
+        self.replies = 0
+
+    def on(self, event: str, callback) -> None:
+        self.handlers.setdefault(event, []).append(callback)
+
+    async def interrupt(self, *, force: bool = False) -> None:
+        self.interrupted.append(force)
+
+    async def wait_for_idle(self) -> None:
+        self.idle_waits += 1
+
+    async def generate_reply(self) -> None:
+        self.replies += 1
+
+    def emit(self, event: str, payload) -> None:
+        for callback in self.handlers.get(event, []):
+            callback(payload)
+
+
+class FakeAgent:
+    def __init__(self) -> None:
+        self._active_task_id: str | None = None
+        self.chat_ctx = type("Ctx", (), {"items": []})()
+
+
+class FakeItem:
+    def __init__(self, role: str, text: str) -> None:
+        self.role = role
+        self.text_content = text
+
+
+class StopCommandTests(unittest.TestCase):
+    def test_stop_commands(self) -> None:
+        tests = [
+            ("stop", True),
+            ("Stop that now.", True),
+            ("never mind", True),
+            ("hold on tight buddy", True),
+            ("stopwatch", False),
+            ("don't cancel that", False),
+            ("so we should stop there for now", False),
+            ("", False),
+            ("hold on tight buddy extra word", False),
+        ]
+        for text, want in tests:
+            with self.subTest(text=text):
+                self.assertEqual(is_stop_command(text), want)
+
+
+class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
+    def make_router(self) -> tuple[FakeSession, FakeAgent, FakeWorker, OverlapRouter]:
+        session = FakeSession()
+        agent = FakeAgent()
+        worker = FakeWorker()
+        router = OverlapRouter(session, agent, worker)  # type: ignore[arg-type]
+        return session, agent, worker, router
+
+    async def test_stop_keyword_forces_interrupt(self) -> None:
+        session, _agent, _worker, router = self.make_router()
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "stop that"})())
+        await asyncio.sleep(0)
+        self.assertEqual(session.interrupted, [True])
+
+    async def test_steer_when_task_active(self) -> None:
+        session, agent, worker, _router = self.make_router()
+        agent._active_task_id = "task-1"
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "focus on python"})())
+        await asyncio.sleep(0)
+        self.assertEqual(worker.steered, [("task-1", "focus on python")])
+        self.assertEqual(session.interrupted, [])
+
+    async def test_rejected_steer_falls_back_to_aside(self) -> None:
+        session, agent, worker, router = self.make_router()
+        agent._active_task_id = "task-1"
+        worker.steer_result = False
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "focus on python"})())
+        await asyncio.sleep(0)
+        self.assertEqual(router._pending_asides, ["focus on python"])
+
+    async def test_aside_flushes_once_after_idle(self) -> None:
+        session, _agent, _worker, router = self.make_router()
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "also check the log"})())
+        await asyncio.sleep(0)
+        item = FakeItem("user", "also check the log")
+        router._agent.chat_ctx.items = [item]
+        session.emit("conversation_item_added", type("E", (), {"item": item})())
+        await asyncio.sleep(0)
+        self.assertEqual(session.idle_waits, 1)
+        self.assertEqual(session.replies, 1)
+        self.assertEqual(router._pending_asides, [])
+
+    async def test_overflow_drops_oldest_aside(self) -> None:
+        session, _agent, _worker, router = self.make_router()
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        for text in ("one", "two", "three", "four"):
+            session.emit(
+                "user_input_transcribed",
+                type("E", (), {"is_final": True, "transcript": text})(),
+            )
+            await asyncio.sleep(0)
+        self.assertEqual(router._pending_asides, ["two", "three", "four"])
 
 
 if __name__ == "__main__":
