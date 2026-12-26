@@ -121,8 +121,7 @@ type session struct {
 	interruptItems      map[string]struct{}
 	pendingFollowUps    []string
 	responseSpeech      map[string]string
-	responseAudio       map[string]int
-	responseFirstAudio  map[string]time.Time
+	responsePlaybackEnd map[string]time.Time
 	recentAssistant     string
 	echoGuardUntil      time.Time
 	counter             atomic.Uint64
@@ -130,15 +129,14 @@ type session struct {
 
 func newSession(agent Steerer, client *websocket.Conn, upstream *websocket.Conn) *session {
 	return &session{
-		agent:              agent,
-		client:             client,
-		upstream:           upstream,
-		activeResponses:    make(map[string]struct{}),
-		hiddenItems:        make(map[string]string),
-		interruptItems:     make(map[string]struct{}),
-		responseSpeech:     make(map[string]string),
-		responseAudio:      make(map[string]int),
-		responseFirstAudio: make(map[string]time.Time),
+		agent:               agent,
+		client:              client,
+		upstream:            upstream,
+		activeResponses:     make(map[string]struct{}),
+		hiddenItems:         make(map[string]string),
+		interruptItems:      make(map[string]struct{}),
+		responseSpeech:      make(map[string]string),
+		responsePlaybackEnd: make(map[string]time.Time),
 	}
 }
 
@@ -510,7 +508,19 @@ func (s *session) handleSpeechDone(payload []byte) {
 		return
 	}
 	s.mu.Lock()
-	s.responseSpeech[event.ResponseID] = event.Transcript
+	current := s.responseSpeech[event.ResponseID]
+	currentPhrase := normalizePhrase(current)
+	transcriptPhrase := normalizePhrase(event.Transcript)
+	switch {
+	case transcriptPhrase == "":
+	case currentPhrase == "":
+		s.responseSpeech[event.ResponseID] = event.Transcript
+	case strings.Contains(" "+currentPhrase+" ", " "+transcriptPhrase+" "):
+	case strings.Contains(" "+transcriptPhrase+" ", " "+currentPhrase+" "):
+		s.responseSpeech[event.ResponseID] = event.Transcript
+	default:
+		s.responseSpeech[event.ResponseID] = strings.TrimSpace(current) + " " + event.Transcript
+	}
 	s.mu.Unlock()
 }
 
@@ -519,12 +529,14 @@ func (s *session) handleAudioDelta(payload []byte) {
 	if err := json.Unmarshal(payload, &event); err != nil || event.ResponseID == "" || event.Delta == "" {
 		return
 	}
-	bytes := base64.StdEncoding.DecodedLen(len(event.Delta))
+	duration := time.Duration(float64(base64.StdEncoding.DecodedLen(len(event.Delta))) / 48000 * float64(time.Second))
+	now := time.Now()
 	s.mu.Lock()
-	if s.responseAudio[event.ResponseID] == 0 {
-		s.responseFirstAudio[event.ResponseID] = time.Now()
+	base := now
+	if previous, ok := s.responsePlaybackEnd[event.ResponseID]; ok && previous.After(now) {
+		base = previous
 	}
-	s.responseAudio[event.ResponseID] += bytes
+	s.responsePlaybackEnd[event.ResponseID] = base.Add(duration)
 	s.mu.Unlock()
 }
 
@@ -570,24 +582,16 @@ func (s *session) finishResponseSpeechLocked(responseID string) {
 			s.recentAssistant = s.recentAssistant[len(s.recentAssistant)-recentSpeechLimit:]
 		}
 	}
-	audioBytes := s.responseAudio[responseID]
-	if audioBytes > 0 {
-		remaining := audioDuration(audioBytes)
-		if firstAudio, ok := s.responseFirstAudio[responseID]; ok {
-			remaining -= time.Since(firstAudio)
-		}
+	now := time.Now()
+	if end, ok := s.responsePlaybackEnd[responseID]; ok {
+		remaining := end.Sub(now)
 		if remaining < 0 {
 			remaining = 0
 		}
-		s.echoGuardUntil = time.Now().Add(remaining + echoPlaybackMargin)
+		s.echoGuardUntil = now.Add(remaining + echoPlaybackMargin)
 	}
 	delete(s.responseSpeech, responseID)
-	delete(s.responseAudio, responseID)
-	delete(s.responseFirstAudio, responseID)
-}
-
-func audioDuration(audioBytes int) time.Duration {
-	return time.Duration(float64(audioBytes) / 48000 * float64(time.Second))
+	delete(s.responsePlaybackEnd, responseID)
 }
 
 func (s *session) echoReferenceForCompletion(captured string, now time.Time) string {
@@ -628,15 +632,11 @@ func (s *session) echoAssistantTextLocked(now time.Time) string {
 
 func (s *session) activeAudioSpeechLocked(now time.Time) string {
 	for responseID := range s.activeResponses {
-		audioBytes := s.responseAudio[responseID]
-		if audioBytes == 0 {
-			continue
-		}
-		firstAudio, ok := s.responseFirstAudio[responseID]
+		end, ok := s.responsePlaybackEnd[responseID]
 		if !ok {
 			continue
 		}
-		if now.Before(firstAudio.Add(audioDuration(audioBytes) + echoPlaybackMargin)) {
+		if now.Before(end.Add(echoPlaybackMargin)) {
 			return strings.TrimSpace(s.responseSpeech[responseID])
 		}
 	}

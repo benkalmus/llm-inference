@@ -12,11 +12,14 @@ const (
 	defaultProgressIntervalMax = 22 * time.Second
 )
 
+const progressFlushMarker = "\u241e"
+
 var progressPhrases = []string{
-	"Working on it. One moment.",
-	"Still working on it. Give me a second.",
-	"Still digging into that. Hang tight.",
-	"Making progress. Just a moment more.",
+	"Working on it.",
+	"Still working on it.",
+	"Still digging into that.",
+	"Making progress.",
+	"Just a moment more.",
 }
 
 type streamProgress struct {
@@ -58,7 +61,7 @@ func (p *streamProgress) run(
 }
 
 func (p *streamProgress) writePhrase(index int) error {
-	phrase := progressPhrases[index%len(progressPhrases)] + " "
+	phrase := progressPhrases[index%len(progressPhrases)] + progressFlushMarker + " "
 	chunk := buildContentDeltaChunk(p.id, p.created, p.request.Model, phrase)
 	return writeSSEChunk(p.writer, chunk)
 }

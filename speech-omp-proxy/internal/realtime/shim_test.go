@@ -736,6 +736,110 @@ func TestMixedEchoStripsAssistantSpeechAndKeepsFollowUp(t *testing.T) {
 	}
 }
 
+func TestProgressEchoDroppedAcrossAudioGap(t *testing.T) {
+	previousMargin := echoPlaybackMargin
+	echoPlaybackMargin = 100 * time.Millisecond
+	t.Cleanup(func() { echoPlaybackMargin = previousMargin })
+	agent := newFakeSteerer(true)
+	h := newShimHarness(t, agent)
+
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type": "response.created", "response": map[string]any{"id": "r1"},
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio.delta",
+		"response_id": "r1", "delta": "AAAA",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio_transcript.delta",
+		"response_id": "r1", "delta": "Working on it. One moment. ",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	time.Sleep(200 * time.Millisecond)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio.delta",
+		"response_id": "r1", "delta": "AAAA",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio_transcript.delta",
+		"response_id": "r1", "delta": "Still working on it. Give me a second.",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type": "input_audio_buffer.speech_started", "item_id": "s1",
+	})
+	expectNoEvent(t, h.clientFrames, 100*time.Millisecond)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":    "conversation.item.input_audio_transcription.completed",
+		"item_id": "s1", "transcript": "Still working on it. Give me a second.",
+	})
+
+	deleteEvent := nextEvent(t, h.upstreamFrames, 2*time.Second)
+	if eventType(t, deleteEvent) != "conversation.item.delete" || deleteEvent["item_id"] != "s1" {
+		t.Fatalf("upstream event = %v, want conversation.item.delete s1", deleteEvent)
+	}
+	expectNoEvent(t, h.clientFrames, 100*time.Millisecond)
+	expectNoEvent(t, h.upstreamFrames, 100*time.Millisecond)
+	if agent.steerCount() != 0 {
+		t.Fatalf("steer count = %d, want 0 for progress echo after gap", agent.steerCount())
+	}
+}
+
+func TestMixedEchoWithCumulativeProgressKeepsUserSpeech(t *testing.T) {
+	agent := newFakeSteerer(false)
+	h := newShimHarness(t, agent)
+
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type": "response.created", "response": map[string]any{"id": "r1"},
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio.delta",
+		"response_id": "r1", "delta": "AAAA",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":        "response.output_audio_transcript.delta",
+		"response_id": "r1",
+		"delta":       "Working on it. One moment. Still working on it. Give me a second. The answer is ready. Anything else?",
+	})
+	_ = nextEvent(t, h.clientFrames, 2*time.Second)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type": "input_audio_buffer.speech_started", "item_id": "s1",
+	})
+	expectNoEvent(t, h.clientFrames, 100*time.Millisecond)
+	writeWSJSON(t, h.upstream, map[string]any{
+		"type":       "conversation.item.input_audio_transcription.completed",
+		"item_id":    "s1",
+		"transcript": "Give me a second. The answer is ready. Anything else? Also check the logs.",
+	})
+
+	deleteEvent := nextEvent(t, h.upstreamFrames, 2*time.Second)
+	if eventType(t, deleteEvent) != "conversation.item.delete" || deleteEvent["item_id"] != "s1" {
+		t.Fatalf("upstream event = %v, want conversation.item.delete s1", deleteEvent)
+	}
+	createEvent := nextEvent(t, h.upstreamFrames, 2*time.Second)
+	if eventType(t, createEvent) != "conversation.item.create" {
+		t.Fatalf("upstream event = %v, want conversation.item.create", createEvent)
+	}
+	item, ok := createEvent["item"].(map[string]any)
+	if !ok {
+		t.Fatalf("created item = %v, want object", createEvent["item"])
+	}
+	content, ok := item["content"].([]any)
+	if !ok || len(content) != 1 {
+		t.Fatalf("created item content = %v, want one text part", item["content"])
+	}
+	part, ok := content[0].(map[string]any)
+	if !ok || part["text"] != "also check the logs" {
+		t.Fatalf("created item text = %v, want user remainder", content[0])
+	}
+	expectNoEvent(t, h.clientFrames, 100*time.Millisecond)
+}
+
 func TestHiddenFollowUpChainCapsAndResets(t *testing.T) {
 	agent := newFakeSteerer(false)
 	h := newShimHarness(t, agent)
@@ -867,6 +971,13 @@ func TestAnalyzeEcho(t *testing.T) {
 			assistant:     "Okay.",
 			wantMixed:     true,
 			wantRemainder: "run the tests",
+		},
+		{
+			name:          "mixed-cumulative-progress-and-final",
+			transcript:    "Give me a second. The answer is ready. Anything else? Also check the logs.",
+			assistant:     "Working on it. One moment. Still working on it. Give me a second. The answer is ready. Anything else?",
+			wantMixed:     true,
+			wantRemainder: "also check the logs",
 		},
 		{
 			name:       "rejects-unrelated-speech",

@@ -75,8 +75,8 @@ func TestStreamSendsProgressBeforeFinalAnswer(t *testing.T) {
 	defer response.Body.Close()
 	lines := collectDataLines(response.Body)
 	firstContent := contentFromDataLine(t, nextDataLine(t, lines, 2*time.Second))
-	if !strings.HasPrefix(firstContent, "Working on it.") {
-		t.Fatalf("first progress content = %q, want Working on it phrase", firstContent)
+	if firstContent != "Working on it."+progressFlushMarker+" " {
+		t.Fatalf("first progress content = %q, want Working on it with flush marker", firstContent)
 	}
 
 	close(release)

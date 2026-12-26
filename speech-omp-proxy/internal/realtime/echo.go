@@ -20,19 +20,27 @@ func analyzeEcho(transcript, assistant string) echoAnalysis {
 	}
 	transcriptWords := strings.Fields(transcriptPhrase)
 	assistantWords := strings.Fields(assistantPhrase)
-	runLength, runStart := longestCommonRun(transcriptWords, assistantWords)
-	extraWords := len(transcriptWords) - runLength
-	if runLength >= requiredEchoRun(len(assistantWords)) && extraWords >= 1 {
-		remainderWords := remainingWords(transcriptWords, runStart, runLength)
-		remainder := strings.Join(remainderWords, " ")
-		if len(remainderWords) >= 2 || IsInterrupt(remainder) {
-			return echoAnalysis{mixed: true, remainder: remainder}
-		}
+	if analysis, ok := analyzeMixedEcho(transcriptWords, assistantWords); ok {
+		return analysis
 	}
 	if len(transcriptWords) >= 2 && wordOverlap(transcriptWords, assistantWords) >= 0.65 {
 		return echoAnalysis{full: true}
 	}
 	return echoAnalysis{}
+}
+
+func analyzeMixedEcho(transcriptWords []string, assistantWords []string) (echoAnalysis, bool) {
+	runLength, runStart := longestCommonRun(transcriptWords, assistantWords)
+	extraWords := len(transcriptWords) - runLength
+	if extraWords < 1 || (runLength < requiredEchoRun(len(assistantWords)) && runLength < requiredTranscriptRun(len(transcriptWords))) {
+		return echoAnalysis{}, false
+	}
+	remainderWords := remainingWords(transcriptWords, runStart, runLength)
+	remainder := strings.Join(remainderWords, " ")
+	if len(remainderWords) >= 2 || IsInterrupt(remainder) {
+		return echoAnalysis{mixed: true, remainder: remainder}, true
+	}
+	return echoAnalysis{}, false
 }
 
 func requiredEchoRun(assistantWords int) int {
@@ -43,6 +51,14 @@ func requiredEchoRun(assistantWords int) int {
 	required := (assistantWords*4 + 4) / 5
 	if required < minRun {
 		return minRun
+	}
+	return required
+}
+
+func requiredTranscriptRun(transcriptWords int) int {
+	required := (transcriptWords*3 + 4) / 5
+	if required < 2 {
+		return 2
 	}
 	return required
 }
