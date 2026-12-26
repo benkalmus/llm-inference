@@ -18,7 +18,7 @@ DEFAULT_BACKEND = "http://127.0.0.1:9900"
 BACKEND_MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 DEFAULT_VOICE = "ryan"
 DEFAULT_LANGUAGE = "en"
-DEFAULT_INSTRUCTIONS = "Speak calmly in a warm, mature tone."
+DEFAULT_INSTRUCTIONS = "Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice."
 MODELS_RESPONSE = {
     "object": "list",
     "data": [

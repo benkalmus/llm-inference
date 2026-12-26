@@ -490,7 +490,9 @@ models:
     cmd: >
       ${speech-bin} serve qwen3-tts-1.7b:q4_k
       --host 127.0.0.1 --port ${PORT} --language en --voice ryan
-      --instructions "Speak calmly in a warm, mature tone."
+      --instructions "Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice."
+      --temperature 0.65 --top-k 40
+      --code-predictor-temperature 0.65 --code-predictor-top-k 40
     env:
       - "SPEECH_NO_UPDATE_CHECK=1"
     proxy: http://127.0.0.1:${PORT}

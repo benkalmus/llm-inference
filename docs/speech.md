@@ -19,7 +19,7 @@ WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable fr
 
 The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
 
-- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q4_k --language en --voice ryan --instructions "Speak calmly in a warm, mature tone."`.
+- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q4_k --language en --voice ryan --instructions "Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice."` with temperature 0.65, top-k 40, and matching code-predictor sampling defaults.
 - `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q4_k --language en`.
 
 Both speech entries are marked `unlisted: true` in `configs/llama-swap.yml`. They do not appear in llama-swap's `GET /v1/models`, so omp's `llama-cpp` discovery lists only chat models; they remain requestable by exact model ID for the clients below.
@@ -60,8 +60,10 @@ Qwen3-TTS 1.7B CustomVoice Q4_K is the active config for this card to reduce spe
 The speech server uses voice `ryan` with the default instruction:
 
 ```text
-Speak calmly in a warm, mature tone.
+Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice.
 ```
+
+TTS sampling defaults are temperature 0.65, top-k 40, code-predictor temperature 0.65, and code-predictor top-k 40 to reduce non-speech artifacts. HF batches final-answer sentences with `--stream_batch_sentences 3`, while progress phrases still flush immediately through the U+241E marker.
 
 llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 300 seconds without requests. The matrix `voice` set allows one large LLM, the 4B advisor, and both speech models to co-reside when VRAM fits; speech still unloads after its idle TTL. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
 
@@ -85,7 +87,7 @@ If broader language coverage or custom technical terms matter more than English 
 Qwen3-TTS takes one natural-language `instructions` string for the whole request. The proxy forwarding code already preserves `instructions`; the default is:
 
 ```text
-Speak calmly in a warm, mature tone.
+Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice.
 ```
 
 It does not expose SSML or word-level emphasis controls. Punctuation, sentence structure, and the instruction string steer delivery. Markdown emphasis is stripped before synthesis, so `**important**` does not become emphasis today.
@@ -165,7 +167,7 @@ The browser runs on an Android phone in Firefox Mobile with Open WebUI; cachyos 
 
 ### HF server flags
 
-`configs/speech-realtime.service` runs the Hugging Face speech-to-speech checkout at `~/repos/speech-to-speech` with its existing `.venv`. It listens on `192.168.100.19:8765` with two pipelines and `--stream_batch_sentences 1`, and keeps HF's STT and TTS on the local speech stack:
+`configs/speech-realtime.service` runs the Hugging Face speech-to-speech checkout at `~/repos/speech-to-speech` with its existing `.venv`. It listens on `192.168.100.19:8765` with two pipelines and `--stream_batch_sentences 3`, and keeps HF's STT and TTS on the local speech stack:
 
 ```sh
 --stt openai \

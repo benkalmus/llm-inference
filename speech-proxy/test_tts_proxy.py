@@ -68,7 +68,7 @@ class NormalizeRequestTests(unittest.TestCase):
                 "model": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
                 "voice": "ryan",
                 "language": "en",
-                "instructions": "Speak calmly in a warm, mature tone.",
+                "instructions": "Speak clearly and naturally at a slightly brisk conversational pace, in a steady warm voice.",
                 "response_format": "wav",
             },
         )
