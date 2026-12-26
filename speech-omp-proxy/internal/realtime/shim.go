@@ -80,16 +80,37 @@ func (s *Shim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	client.SetReadLimit(maxMessageSize)
 	chatID := strings.TrimSpace(r.Header.Get(chatIDHeader))
-	if calls, ok := s.agent.(CallController); ok && chatID != "" {
-		if beginErr := calls.BeginCall(chatID); beginErr != nil {
-			s.logf("realtime: begin chat session failed: %v", beginErr)
-		} else {
-			defer calls.EndCall(chatID)
-		}
-	}
+	defer s.trackCall(chatID)()
 	session := newSession(s.agent, client, upstream)
 	session.logf = s.logf
 	session.run()
+}
+
+func (s *Shim) trackCall(chatID string) func() {
+	calls, ok := s.agent.(CallController)
+	if !ok {
+		return func() {}
+	}
+	if chatID == "" {
+		s.logf("realtime: chat_id header absent")
+	}
+	if err := calls.BeginCall(chatID); err != nil {
+		s.logf("realtime: begin chat session failed: %v", err)
+		return func() {}
+	}
+	if chatID == "" {
+		s.logf("realtime: unkeyed chat session begin")
+	} else {
+		s.logf("realtime: chat session begin chat_id=%s", chatID)
+	}
+	return func() {
+		calls.EndCall(chatID)
+		if chatID == "" {
+			s.logf("realtime: unkeyed chat session end")
+		} else {
+			s.logf("realtime: chat session end chat_id=%s", chatID)
+		}
+	}
 }
 
 func upstreamHeaders(source http.Header) http.Header {

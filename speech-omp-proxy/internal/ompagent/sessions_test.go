@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -165,5 +166,208 @@ func TestBeginCallRequiresSessionStore(t *testing.T) {
 	t.Cleanup(func() { _ = agent.Close() })
 	if err := agent.BeginCall("chat-a"); err == nil {
 		t.Fatal("BeginCall() error = nil, want missing store error")
+	}
+}
+
+func TestSessionStoreLookupAndBind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store, err := LoadSessionStore(path)
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	sessionID := "11111111-2222-4333-8444-555555555555"
+
+	if _, found := store.Lookup("chat-a"); found {
+		t.Fatal("Lookup(chat-a) found = true, want false")
+	}
+	if err := store.Bind("chat-a", sessionID); err != nil {
+		t.Fatalf("Bind() error = %v", err)
+	}
+	got, found := store.Lookup("chat-a")
+	if !found || got != sessionID {
+		t.Fatalf("Lookup(chat-a) = (%q, %v), want (%q, true)", got, found, sessionID)
+	}
+	if err := store.Bind("chat-a", "other-session"); err == nil {
+		t.Fatal("Bind() existing chat error = nil, want duplicate mapping error")
+	}
+	reloaded, err := LoadSessionStore(path)
+	if err != nil {
+		t.Fatalf("LoadSessionStore(reload) error = %v", err)
+	}
+	got, found = reloaded.Lookup("chat-a")
+	if !found || got != sessionID {
+		t.Fatalf("reloaded Lookup(chat-a) = (%q, %v), want (%q, true)", got, found, sessionID)
+	}
+}
+
+func TestAgentHandsOffUnkeyedSessionToNextChat(t *testing.T) {
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	factory := &stubFactory{}
+	agent := NewAgentWithSessions(factory.newSession, store)
+	t.Cleanup(func() { _ = agent.Close() })
+
+	if err := agent.BeginCall(""); err != nil {
+		t.Fatalf("BeginCall(unkeyed) error = %v", err)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"first"}); err != nil {
+		t.Fatalf("unkeyed Complete() error = %v", err)
+	}
+	agent.EndCall("")
+	unkeyedID := factory.recordedSessionIDs()[0]
+
+	if err := agent.BeginCall("chat-a"); err != nil {
+		t.Fatalf("BeginCall(chat-a) error = %v", err)
+	}
+	mappedID, found := store.Lookup("chat-a")
+	if !found || mappedID != unkeyedID {
+		t.Fatalf("Lookup(chat-a) = (%q, %v), want (%q, true)", mappedID, found, unkeyedID)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"second"}); err != nil {
+		t.Fatalf("adopted Complete() error = %v", err)
+	}
+	ids := factory.recordedSessionIDs()
+	if len(ids) != 1 || ids[0] != unkeyedID {
+		t.Fatalf("factory session ids = %v, want [%s]", ids, unkeyedID)
+	}
+	if prompts := factory.sessions[0].recordedPrompts(); len(prompts) != 2 || prompts[0] != "first" || prompts[1] != "second" {
+		t.Fatalf("adopted session prompts = %v, want [first second]", prompts)
+	}
+}
+
+func TestAgentUnkeyedRestartRotatesHandoffSession(t *testing.T) {
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	factory := &stubFactory{}
+	agent := NewAgentWithSessions(factory.newSession, store)
+	t.Cleanup(func() { _ = agent.Close() })
+
+	if err := agent.BeginCall(""); err != nil {
+		t.Fatalf("BeginCall(unkeyed) error = %v", err)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"first"}); err != nil {
+		t.Fatalf("first Complete() error = %v", err)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"new topic"}); err != nil {
+		t.Fatalf("second Complete() error = %v", err)
+	}
+	agent.EndCall("")
+	ids := factory.recordedSessionIDs()
+	if len(ids) != 2 || ids[0] == ids[1] {
+		t.Fatalf("unkeyed session ids = %v, want two distinct IDs", ids)
+	}
+
+	if err := agent.BeginCall("chat-a"); err != nil {
+		t.Fatalf("BeginCall(chat-a) error = %v", err)
+	}
+	mappedID, found := store.Lookup("chat-a")
+	if !found || mappedID != ids[1] {
+		t.Fatalf("Lookup(chat-a) = (%q, %v), want post-restart id (%q, true)", mappedID, found, ids[1])
+	}
+}
+
+func TestAgentHandoffExpires(t *testing.T) {
+	oldWindow := unmappedHandoffWindow
+	unmappedHandoffWindow = 25 * time.Millisecond
+	t.Cleanup(func() { unmappedHandoffWindow = oldWindow })
+
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	factory := &stubFactory{}
+	agent := NewAgentWithSessions(factory.newSession, store)
+	t.Cleanup(func() { _ = agent.Close() })
+
+	if err := agent.BeginCall(""); err != nil {
+		t.Fatalf("BeginCall(unkeyed) error = %v", err)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"first"}); err != nil {
+		t.Fatalf("unkeyed Complete() error = %v", err)
+	}
+	agent.EndCall("")
+	unkeyedID := factory.recordedSessionIDs()[0]
+	time.Sleep(45 * time.Millisecond)
+
+	if err := agent.BeginCall("chat-late"); err != nil {
+		t.Fatalf("BeginCall(chat-late) error = %v", err)
+	}
+	mappedID, found := store.Lookup("chat-late")
+	if !found {
+		t.Fatal("Lookup(chat-late) found = false, want new mapping")
+	}
+	if mappedID == unkeyedID {
+		t.Fatalf("Lookup(chat-late) = %q, want expired handoff not adopted", mappedID)
+	}
+}
+
+func TestAgentMappedCallClearsHandoff(t *testing.T) {
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	existingID, err := store.IDFor("chat-existing")
+	if err != nil {
+		t.Fatalf("IDFor(chat-existing) error = %v", err)
+	}
+	factory := &stubFactory{}
+	agent := NewAgentWithSessions(factory.newSession, store)
+	t.Cleanup(func() { _ = agent.Close() })
+
+	if err := agent.BeginCall(""); err != nil {
+		t.Fatalf("BeginCall(unkeyed) error = %v", err)
+	}
+	if _, err := agent.Complete(t.Context(), []string{"first"}); err != nil {
+		t.Fatalf("unkeyed Complete() error = %v", err)
+	}
+	agent.EndCall("")
+	unkeyedID := factory.recordedSessionIDs()[0]
+
+	if err := agent.BeginCall("chat-existing"); err != nil {
+		t.Fatalf("BeginCall(chat-existing) error = %v", err)
+	}
+	agent.EndCall("chat-existing")
+	if mappedID, found := store.Lookup("chat-existing"); !found || mappedID != existingID {
+		t.Fatalf("Lookup(chat-existing) = (%q, %v), want (%q, true)", mappedID, found, existingID)
+	}
+	if err := agent.BeginCall("chat-new"); err != nil {
+		t.Fatalf("BeginCall(chat-new) error = %v", err)
+	}
+	newID, found := store.Lookup("chat-new")
+	if !found {
+		t.Fatal("Lookup(chat-new) found = false, want new mapping")
+	}
+	if newID == unkeyedID {
+		t.Fatalf("Lookup(chat-new) = %q, want mapped-call handoff cleared", newID)
+	}
+}
+
+func TestAgentTurnlessUnkeyedCallStoresNoHandoff(t *testing.T) {
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	factory := &stubFactory{}
+	agent := NewAgentWithSessions(factory.newSession, store)
+	t.Cleanup(func() { _ = agent.Close() })
+
+	if err := agent.BeginCall(""); err != nil {
+		t.Fatalf("BeginCall(unkeyed) error = %v", err)
+	}
+	unkeyedID := agent.unkeyedCallID
+	agent.EndCall("")
+	if err := agent.BeginCall("chat-empty"); err != nil {
+		t.Fatalf("BeginCall(chat-empty) error = %v", err)
+	}
+	mappedID, found := store.Lookup("chat-empty")
+	if !found {
+		t.Fatal("Lookup(chat-empty) found = false, want new mapping")
+	}
+	if mappedID == unkeyedID {
+		t.Fatalf("Lookup(chat-empty) = %q, want turnless handoff not adopted", mappedID)
 	}
 }

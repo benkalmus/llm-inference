@@ -6,12 +6,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"speech-omp-proxy/internal/omprpc"
 )
 
 // ErrNoUsers means a Chat Completions request carries no user message.
 var ErrNoUsers = errors.New("messages must include a non-empty user message")
+
+var unmappedHandoffWindow = 3 * time.Minute
 
 // Session is one OMP RPC conversation process.
 type Session interface {
@@ -31,13 +34,17 @@ type Agent struct {
 	store   *SessionStore
 	turn    chan struct{}
 
-	mu            sync.Mutex
-	session       Session
-	sessionID     string
-	lastUsers     []string
-	activeChat    string
-	active        bool
-	activeSession Session
+	mu               sync.Mutex
+	session          Session
+	sessionID        string
+	lastUsers        []string
+	activeChat       string
+	unkeyedCallID    string
+	unkeyedTurnUsed  bool
+	pendingHandoff   string
+	pendingHandoffAt time.Time
+	active           bool
+	activeSession    Session
 }
 
 // NewAgent creates an agent backed by factory sessions without persistent chat mapping.
@@ -75,9 +82,11 @@ func (a *Agent) Start(ctx context.Context) error {
 func (a *Agent) ensureSession(ctx context.Context) error {
 	a.mu.Lock()
 	activeChat := a.activeChat
+	unkeyedCallID := a.unkeyedCallID
 	a.mu.Unlock()
 	desiredID := ""
-	if activeChat != "" {
+	switch {
+	case activeChat != "":
 		if a.store == nil {
 			return errors.New("session store is not configured for chat sessions")
 		}
@@ -86,6 +95,8 @@ func (a *Agent) ensureSession(ctx context.Context) error {
 			return err
 		}
 		desiredID = id
+	case unkeyedCallID != "":
+		desiredID = unkeyedCallID
 	}
 	a.mu.Lock()
 	current := a.session
@@ -128,36 +139,106 @@ func (a *Agent) discardSession(target Session) {
 func (a *Agent) BeginCall(chatID string) error {
 	chatID = strings.TrimSpace(chatID)
 	if chatID == "" {
-		return errors.New("chat id is empty")
+		return a.beginUnkeyedCall()
 	}
-	if a.store == nil {
-		return errors.New("session store is not configured for chat sessions")
-	}
-	if _, err := a.store.IDFor(chatID); err != nil {
-		return err
+	return a.beginKeyedCall(chatID)
+}
+
+func (a *Agent) beginUnkeyedCall() error {
+	unkeyedID := ""
+	if a.store != nil {
+		id, err := newSessionUUID()
+		if err != nil {
+			return err
+		}
+		unkeyedID = id
 	}
 	a.mu.Lock()
-	a.activeChat = chatID
+	a.activeChat = ""
+	a.unkeyedCallID = unkeyedID
+	a.unkeyedTurnUsed = false
+	a.pendingHandoff = ""
+	a.pendingHandoffAt = time.Time{}
 	a.lastUsers = nil
 	a.mu.Unlock()
 	return nil
+}
+
+func (a *Agent) beginKeyedCall(chatID string) error {
+	if a.store == nil {
+		return errors.New("session store is not configured for chat sessions")
+	}
+	pendingID, pendingAt := a.takeHandoff()
+	if _, found := a.store.Lookup(chatID); !found {
+		if err := a.assignChatSession(chatID, pendingID, pendingAt); err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	a.activeChat = chatID
+	a.unkeyedCallID = ""
+	a.unkeyedTurnUsed = false
+	a.lastUsers = nil
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *Agent) takeHandoff() (string, time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id := a.pendingHandoff
+	at := a.pendingHandoffAt
+	a.pendingHandoff = ""
+	a.pendingHandoffAt = time.Time{}
+	return id, at
+}
+
+func (a *Agent) assignChatSession(chatID, pendingID string, pendingAt time.Time) error {
+	if pendingID != "" && !pendingAt.IsZero() && time.Since(pendingAt) <= unmappedHandoffWindow {
+		return a.store.Bind(chatID, pendingID)
+	}
+	_, err := a.store.IDFor(chatID)
+	return err
 }
 
 // EndCall releases the active Open WebUI chat while keeping its OMP session process warm.
 func (a *Agent) EndCall(chatID string) {
 	chatID = strings.TrimSpace(chatID)
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if chatID == "" {
+		if a.activeChat != "" {
+			return
+		}
+		if a.unkeyedTurnUsed && a.unkeyedCallID != "" && a.sessionID == a.unkeyedCallID {
+			a.pendingHandoff = a.sessionID
+			a.pendingHandoffAt = time.Now()
+		}
+		a.unkeyedCallID = ""
+		a.unkeyedTurnUsed = false
+		a.lastUsers = nil
+		return
+	}
 	if a.activeChat == chatID {
 		a.activeChat = ""
 		a.lastUsers = nil
 	}
-	a.mu.Unlock()
 }
 
 func (a *Agent) restartSession(ctx context.Context, target Session) error {
 	if target != nil {
 		a.discardSession(target)
 	}
+	a.mu.Lock()
+	if a.activeChat == "" && a.unkeyedCallID != "" {
+		id, err := newSessionUUID()
+		if err != nil {
+			a.mu.Unlock()
+			return err
+		}
+		a.unkeyedCallID = id
+	}
+	a.mu.Unlock()
 	return a.ensureSession(ctx)
 }
 
@@ -175,25 +256,37 @@ func (a *Agent) Complete(ctx context.Context, users []string) (string, error) {
 		return "", err
 	}
 
-	a.mu.Lock()
-	a.active = true
-	a.activeSession = session
-	a.mu.Unlock()
-
+	unkeyed := a.beginPrompt(session)
 	reply, err := session.Prompt(ctx, prompt)
-
-	a.mu.Lock()
-	a.active = false
-	a.activeSession = nil
-	if err == nil {
-		a.lastUsers = append([]string(nil), users...)
-	}
-	a.mu.Unlock()
+	a.finishPrompt(users, err, unkeyed)
 
 	if err != nil && errors.Is(err, omprpc.ErrProcess) {
 		a.discardSession(session)
 	}
 	return reply, err
+}
+
+func (a *Agent) beginPrompt(session Session) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	unkeyed := a.activeChat == "" && a.unkeyedCallID != ""
+	a.active = true
+	a.activeSession = session
+	return unkeyed
+}
+
+func (a *Agent) finishPrompt(users []string, err error, unkeyed bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.active = false
+	a.activeSession = nil
+	if err != nil {
+		return
+	}
+	a.lastUsers = append([]string(nil), users...)
+	if unkeyed && a.activeChat == "" && a.unkeyedCallID != "" {
+		a.unkeyedTurnUsed = true
+	}
 }
 
 func (a *Agent) prepareTurn(ctx context.Context, users []string) (Session, string, error) {
@@ -263,6 +356,10 @@ func (a *Agent) Close() error {
 	a.sessionID = ""
 	a.lastUsers = nil
 	a.activeChat = ""
+	a.unkeyedCallID = ""
+	a.unkeyedTurnUsed = false
+	a.pendingHandoff = ""
+	a.pendingHandoffAt = time.Time{}
 	a.active = false
 	a.activeSession = nil
 	a.mu.Unlock()

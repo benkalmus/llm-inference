@@ -64,6 +64,41 @@ func (s *SessionStore) IDFor(chatID string) (string, error) {
 	return id, nil
 }
 
+// Lookup returns the stored OMP session UUID for chatID without creating one.
+func (s *SessionStore) Lookup(chatID string) (string, bool) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, found := s.sessions[chatID]
+	return id, found
+}
+
+// Bind stores a chat-to-session mapping, refusing to replace an existing mapping.
+func (s *SessionStore) Bind(chatID, sessionID string) error {
+	chatID = strings.TrimSpace(chatID)
+	sessionID = strings.TrimSpace(sessionID)
+	if chatID == "" {
+		return errors.New("chat id is empty")
+	}
+	if sessionID == "" {
+		return errors.New("session id is empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, found := s.sessions[chatID]; found {
+		return fmt.Errorf("chat %s is already mapped", chatID)
+	}
+	s.sessions[chatID] = sessionID
+	if err := s.saveLocked(); err != nil {
+		delete(s.sessions, chatID)
+		return err
+	}
+	return nil
+}
+
 func (s *SessionStore) saveLocked() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

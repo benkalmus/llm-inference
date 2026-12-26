@@ -215,6 +215,29 @@ func TestShimForwardsChatIDToCallController(t *testing.T) {
 	}
 }
 
+func TestShimTracksUnkeyedCall(t *testing.T) {
+	agent := newFakeSteerer(false)
+	h := newShimHarness(t, agent)
+
+	deadline := time.Now().Add(time.Second)
+	for len(agent.recordedBegins()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if begins := agent.recordedBegins(); len(begins) != 1 || begins[0] != "" {
+		t.Fatalf("BeginCall() calls = %v, want [\"\"]", begins)
+	}
+	if err := h.client.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("client Close() error = %v", err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for len(agent.recordedEnds()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ends := agent.recordedEnds(); len(ends) != 1 || ends[0] != "" {
+		t.Fatalf("EndCall() calls = %v, want [\"\"]", ends)
+	}
+}
+
 func writeWSJSON(t *testing.T, conn *websocket.Conn, payload map[string]any) {
 	t.Helper()
 	encoded, err := json.Marshal(payload)
