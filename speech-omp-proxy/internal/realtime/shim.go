@@ -20,6 +20,7 @@ const (
 	maxMessageSize         = 4 << 20
 	recentSpeechLimit      = 4000
 	maxHiddenFollowUpChain = 3
+	chatIDHeader           = "X-OpenWebUI-Chat-Id"
 )
 
 var echoPlaybackMargin = 5 * time.Second
@@ -28,6 +29,12 @@ var echoPlaybackMargin = 5 * time.Second
 type Steerer interface {
 	Steer(ctx context.Context, text string) (bool, error)
 	Active() bool
+}
+
+// CallController selects the persistent agent session for an Open WebUI realtime call.
+type CallController interface {
+	BeginCall(chatID string) error
+	EndCall(chatID string)
 }
 
 // Shim proxies Open WebUI Realtime traffic to HF and owns steering policy.
@@ -72,6 +79,14 @@ func (s *Shim) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client.SetReadLimit(maxMessageSize)
+	chatID := strings.TrimSpace(r.Header.Get(chatIDHeader))
+	if calls, ok := s.agent.(CallController); ok && chatID != "" {
+		if beginErr := calls.BeginCall(chatID); beginErr != nil {
+			s.logf("realtime: begin chat session failed: %v", beginErr)
+		} else {
+			defer calls.EndCall(chatID)
+		}
+	}
 	session := newSession(s.agent, client, upstream)
 	session.logf = s.logf
 	session.run()

@@ -18,6 +18,8 @@ type fakeSteerer struct {
 	mu     sync.Mutex
 	active bool
 	steers []string
+	begins []string
+	ends   []string
 	signal chan string
 }
 
@@ -62,6 +64,31 @@ func (f *fakeSteerer) steerCount() int {
 	return len(f.steers)
 }
 
+func (f *fakeSteerer) BeginCall(chatID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.begins = append(f.begins, chatID)
+	return nil
+}
+
+func (f *fakeSteerer) EndCall(chatID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ends = append(f.ends, chatID)
+}
+
+func (f *fakeSteerer) recordedBegins() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.begins...)
+}
+
+func (f *fakeSteerer) recordedEnds() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.ends...)
+}
+
 type wsFrame struct {
 	data []byte
 	err  error
@@ -94,6 +121,11 @@ type shimHarness struct {
 
 func newShimHarness(t *testing.T, agent *fakeSteerer) *shimHarness {
 	t.Helper()
+	return newShimHarnessWithHeaders(t, agent, nil)
+}
+
+func newShimHarnessWithHeaders(t *testing.T, agent *fakeSteerer, headers http.Header) *shimHarness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	release := make(chan struct{})
 	upstreamConn := make(chan *websocket.Conn, 1)
@@ -119,7 +151,11 @@ func newShimHarness(t *testing.T, agent *fakeSteerer) *shimHarness {
 	shimServer := httptest.NewServer(shim)
 	clientURL := "ws" + strings.TrimPrefix(shimServer.URL, "http") + "/v1/realtime?model=omp"
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
-	client, _, err := websocket.Dial(dialCtx, clientURL, nil)
+	var dialOptions *websocket.DialOptions
+	if len(headers) > 0 {
+		dialOptions = &websocket.DialOptions{HTTPHeader: headers}
+	}
+	client, _, err := websocket.Dial(dialCtx, clientURL, dialOptions)
 	cancelDial()
 	if err != nil {
 		close(release)
@@ -154,6 +190,29 @@ func newShimHarness(t *testing.T, agent *fakeSteerer) *shimHarness {
 		upstreamServer.Close()
 	})
 	return harness
+}
+
+func TestShimForwardsChatIDToCallController(t *testing.T) {
+	agent := newFakeSteerer(false)
+	h := newShimHarnessWithHeaders(t, agent, http.Header{chatIDHeader: []string{"chat-resume-1"}})
+
+	deadline := time.Now().Add(time.Second)
+	for len(agent.recordedBegins()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if begins := agent.recordedBegins(); len(begins) != 1 || begins[0] != "chat-resume-1" {
+		t.Fatalf("BeginCall() calls = %v, want [chat-resume-1]", begins)
+	}
+	if err := h.client.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("client Close() error = %v", err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for len(agent.recordedEnds()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ends := agent.recordedEnds(); len(ends) != 1 || ends[0] != "chat-resume-1" {
+		t.Fatalf("EndCall() calls = %v, want [chat-resume-1]", ends)
+	}
 }
 
 func writeWSJSON(t *testing.T, conn *websocket.Conn, payload map[string]any) {

@@ -142,10 +142,10 @@ go build -o speech-omp-proxy ./cmd/speech-omp-proxy
 
 What the Go service owns:
 
-- `POST /v1/chat/completions`, `GET /v1/models`, and `GET /health` on `127.0.0.1:8766`. It starts one long-lived `omp --mode rpc --auto-approve --allow-home --cwd ~` process with the normal OMP tools and full machine access, plus a short appended voice prompt. OMP session persistence is enabled: OMP writes its session JSONL under `~/.omp/agent/sessions/` using the cwd-derived folder.
+- `POST /v1/chat/completions`, `GET /v1/models`, and `GET /health` on `127.0.0.1:8766`. It starts `omp --mode rpc --auto-approve --allow-home --cwd ~` with the normal OMP tools and full machine access, plus a short appended voice prompt. In Open WebUI voice mode, the `X-OpenWebUI-Chat-Id` handshake header maps the chat to a persisted OMP session UUID in `~/.local/state/speech-omp-proxy/sessions.json`; the adapter launches OMP with `--session-id <uuid>` so stopping and resuming the same Open WebUI conversation continues the same OMP session, including after a proxy restart. Without the header, one long-lived OMP process runs as before.
 - Only the final assistant message is sent back to HF, and only its `text` blocks. Thinking blocks, tool calls, tool results, bash/eval output, and assistant updates from earlier tool loops are ignored. If the final assistant message has no text, the adapter replies `Done.`
 - HF's non-streaming warmup probe (`You are a helpful assistant` / `Hello`) is answered locally with `Hello!` so startup does not consume an OMP turn.
-- HF's background history compaction requests are answered locally as deterministic JSON memory summaries without tool output. A changed conversation history, including one rewritten by HF compaction, restarts the OMP process for a clean conversation and a new saved OMP session.
+- HF's background history compaction requests are answered locally as deterministic JSON memory summaries without tool output. In chat-keyed mode, each Open WebUI realtime call starts with only the new user message and continues the mapped OMP session without replaying history. Without the chat header, a changed conversation history, including one rewritten by HF compaction, restarts the OMP process for a clean conversation and a new saved OMP session.
 - Continuing turns send only the new user message. Requests are serialized. Streaming replies send SSE keepalives every 5 seconds while OMP works. If the client disconnects, the adapter sends OMP's `abort` command and terminates the process if it does not settle within 5 seconds.
 - Interactive OMP dialogs are cancelled instead of stalling the turn. Tool approvals are handled by `--auto-approve`.
 - The WebSocket shim on `192.168.100.19:8767` proxies `/v1/realtime` to HF `ws://192.168.100.19:8765/v1/realtime`. It forces HF `turn_detection.create_response=false` and `interrupt_response=false` so the shim owns interruption and response creation.
@@ -205,7 +205,9 @@ Open WebUI Admin Settings -> Audio -> Realtime should point at the Go shim, whic
 | Voice | `aiden` |
 | Transcription model | `cohere-transcribe-2.0` |
 
-Optional flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), `--heartbeat-interval <seconds>` changes the SSE keepalive interval, `--realtime-listen` changes the shim listen address (empty disables it), and `--realtime-upstream` changes the HF WebSocket URL. The default model id advertised to HF is `omp`.
+Open WebUI upstream carries a small patch on branch `voice/chat-id-header` in the `benkalmus/open-webui` fork: the realtime backend adds `X-OpenWebUI-Chat-Id` to the upstream WebSocket handshake. The Go shim consumes the header and does not forward it to HF.
+
+Optional flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), `--heartbeat-interval <seconds>` changes the SSE keepalive interval, `--realtime-listen` changes the shim listen address (empty disables it), `--realtime-upstream` changes the HF WebSocket URL, and `--session-map` changes the chat-to-OMP-session store path. The default model id advertised to HF is `omp`.
 
 ### Service and checks
 

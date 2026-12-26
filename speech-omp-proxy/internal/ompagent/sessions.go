@@ -1,0 +1,109 @@
+package ompagent
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// SessionStore persists Open WebUI chat IDs to OMP session UUIDs.
+type SessionStore struct {
+	path     string
+	mu       sync.Mutex
+	sessions map[string]string
+}
+
+// LoadSessionStore loads a session map, treating a missing file as an empty map.
+func LoadSessionStore(path string) (*SessionStore, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, errors.New("session store path is empty")
+	}
+	sessions := make(map[string]string)
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read session store: %w", err)
+	}
+	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if unmarshalErr := json.Unmarshal(raw, &sessions); unmarshalErr != nil {
+			return nil, fmt.Errorf("parse session store %s: %w", path, unmarshalErr)
+		}
+		if sessions == nil {
+			sessions = make(map[string]string)
+		}
+	}
+	return &SessionStore{path: path, sessions: sessions}, nil
+}
+
+// IDFor returns the persistent OMP session UUID for chatID, creating and saving one when absent.
+func (s *SessionStore) IDFor(chatID string) (string, error) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return "", errors.New("chat id is empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id, found := s.sessions[chatID]; found {
+		return id, nil
+	}
+	id, err := newSessionUUID()
+	if err != nil {
+		return "", err
+	}
+	s.sessions[chatID] = id
+	if err := s.saveLocked(); err != nil {
+		delete(s.sessions, chatID)
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *SessionStore) saveLocked() error {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create session store directory: %w", err)
+	}
+	encoded, err := json.MarshalIndent(s.sessions, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode session store: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".sessions-*.json")
+	if err != nil {
+		return fmt.Errorf("create session store temp file: %w", err)
+	}
+	tmpName := tmp.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(append(encoded, '\n')); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write session store temp file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close session store temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return fmt.Errorf("replace session store: %w", err)
+	}
+	renamed = true
+	return nil
+}
+
+func newSessionUUID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate session UUID: %w", err)
+	}
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16]), nil
+}

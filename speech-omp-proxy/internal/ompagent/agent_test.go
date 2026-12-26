@@ -89,16 +89,24 @@ func (s *stubSession) recordedSteers() []string {
 }
 
 type stubFactory struct {
-	mu       sync.Mutex
-	sessions []*stubSession
+	mu         sync.Mutex
+	sessions   []*stubSession
+	sessionIDs []string
 }
 
-func (f *stubFactory) newSession() Session {
+func (f *stubFactory) newSession(sessionID string) Session {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	session := newStubSession()
 	f.sessions = append(f.sessions, session)
+	f.sessionIDs = append(f.sessionIDs, sessionID)
 	return session
+}
+
+func (f *stubFactory) recordedSessionIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.sessionIDs...)
 }
 
 func TestCompleteContinuesAndRestartsConversation(t *testing.T) {
@@ -173,12 +181,12 @@ func TestCompleteDiscardsSessionOnProcessError(t *testing.T) {
 	}
 	factory.sessions = append(factory.sessions, session)
 	callCount := 0
-	agent := NewAgent(func() Session {
+	agent := NewAgent(func(string) Session {
 		if callCount == 0 {
 			callCount++
 			return session
 		}
-		return factory.newSession()
+		return factory.newSession("")
 	})
 	t.Cleanup(func() { _ = agent.Close() })
 

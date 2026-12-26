@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -36,6 +37,7 @@ type config struct {
 	heartbeat        time.Duration
 	realtimeListen   string
 	realtimeUpstream string
+	sessionMap       string
 }
 
 func main() {
@@ -49,16 +51,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	agent := ompagent.NewAgent(func() ompagent.Session {
+	sessionStore, err := ompagent.LoadSessionStore(cfg.sessionMap)
+	if err != nil {
+		return err
+	}
+	agent := ompagent.NewAgentWithSessions(func(sessionID string) ompagent.Session {
 		return omprpc.NewProcess(omprpc.Options{
-			Command:        buildOmpCommand(cfg),
+			Command:        buildOmpCommand(cfg, sessionID),
 			Dir:            cfg.ompCwd,
 			StartTimeout:   30 * time.Second,
 			CommandTimeout: 10 * time.Second,
 			AbortTimeout:   5 * time.Second,
 			Logf:           log.Printf,
 		})
-	})
+	}, sessionStore)
 	startCtx, cancelStart := context.WithTimeout(context.Background(), 30*time.Second)
 	if err := agent.Start(startCtx); err != nil {
 		log.Printf("omp-proxy: OMP did not start yet; requests will retry: %v", err)
@@ -145,6 +151,7 @@ func parseFlags() (config, error) {
 	flag.DurationVar(&cfg.heartbeat, "heartbeat-interval", 5*time.Second, "Interval between SSE keepalives")
 	flag.StringVar(&cfg.realtimeListen, "realtime-listen", "127.0.0.1:8767", "Realtime WebSocket shim listen address; empty disables it")
 	flag.StringVar(&cfg.realtimeUpstream, "realtime-upstream", "ws://127.0.0.1:8765/v1/realtime", "Hugging Face speech-to-speech realtime WebSocket URL")
+	flag.StringVar(&cfg.sessionMap, "session-map", filepath.Join(home, ".local", "state", "speech-omp-proxy", "sessions.json"), "Path to persistent Open WebUI chat to OMP session mapping")
 	flag.Parse()
 	if cfg.heartbeat <= 0 {
 		return config{}, errors.New("--heartbeat-interval must be positive")
@@ -152,13 +159,16 @@ func parseFlags() (config, error) {
 	return cfg, nil
 }
 
-func buildOmpCommand(cfg config) []string {
+func buildOmpCommand(cfg config, sessionID string) []string {
 	command := []string{
 		cfg.ompBin,
 		"--mode", "rpc",
 		"--auto-approve",
 		"--allow-home",
 		"--cwd", cfg.ompCwd,
+	}
+	if sessionID != "" {
+		command = append(command, "--session-id", sessionID)
 	}
 	if cfg.ompModel != "" {
 		command = append(command, "--model", cfg.ompModel)
