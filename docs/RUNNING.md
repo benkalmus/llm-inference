@@ -303,8 +303,8 @@ Active setup on `cachyos` (RX 7900 XTX, 24 GB VRAM, 32 GB RAM). `llama-swap` lis
 
 | Model ID | Backend | Quant / pack | Context | Notes |
 | --- | --- | --- | --- | --- |
-| `qwen4-unbound-strata` | Strata main engine | Balanced + `PLE-Q4` + MTP | 317,440 | Primary omp/OpenCode model; text only. Alias `qwen4-35b-a3b-balanced`. Config: `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json`. |
-| `qwen4-unbound-llamacpp` | llama.cpp Vulkan master | `RCO-IQ3_S` + `PLE-Q4` + MTP | 393,216 | Alias `qwen4-llamacpp`. Full context uses almost all VRAM. |
+| `qwen4-unbound-strata` | Strata main engine | Balanced + `PLE-Q4` + MTP | 317,440 | Primary omp/OpenCode model; text only. Alias `qwen4-35b-a3b-balanced`. Strata config sets `--vram-reserve-mib 3600` so TTS/STT fit alongside (21.74 GB used). Config: `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json`. |
+| `qwen4-unbound-llamacpp` | llama.cpp Vulkan master | `RCO-IQ3_S` + `PLE-Q4` + MTP | 393,216 | Alias `qwen4-llamacpp`. `--no-mmproj-offload` (CPU projector) leaves 2.93 GB free for TTS/STT. |
 | `inkling2mini-llamacpp` | llama.cpp Vulkan master | `UD-Q4_K_M` + `dspark-Q8_0` | 204,800 | Alias `inkling2mini`; mmproj runs on CPU. |
 | `inkling2mini-strata` | Strata | `SQ-20` + DFlash2 | 393,216 | |
 | `tess-4.5-llamacpp` | llama.cpp Vulkan master | `IQ4_XS` + DSpark | 262,144 | Alias `tess-llamacpp`. |
@@ -312,7 +312,7 @@ Active setup on `cachyos` (RX 7900 XTX, 24 GB VRAM, 32 GB RAM). `llama-swap` lis
 | `muse-glimmer-1.5-strata` | Strata | `UD-Q4_K_XL` + DFlash-2 | 524,288 | Alias `muse-glimmer`; text only. |
 | `flint-1.1-llamacpp` | llama.cpp Vulkan master | `UD-Q3_K_XL` | 262,144 | Alias `flint-1.1`; no drafter. |
 | `flint-1.1-polystrata` | PolyStrata local checkout | `UD-Q3_K_XL` | 65,536 | Experimental alternative; requires the local `PolyStrata/` checkout. |
-| `qwen3.5-4b-advisor` | llama.cpp Vulkan master | `Q4_K_M` | 65,536 | `ttl: 300`; matrix partner for tess. |
+| `qwen3.5-4b-advisor` | llama.cpp Vulkan master | `Q4_K_M` | 32,768 | `ttl: 300`; matrix `advisor` set pairs it with LLMs that leave 3.64 GB free. |
 | `ornith-1.0` | llama.cpp Vulkan | `Q4_K_M` | 90,000 | |
 
 The model files live under `/mnt/ct-nvme/llm-models`; Strata state and configs live under `/mnt/ct-nvme/strata` and are symlinked into the home directory to keep `/` free. llama-swap uses the current `llama.cpp` master builds under `/mnt/ct-nvme/llm-builds/build-{vulkan,hip}`.

@@ -82,6 +82,7 @@ models:
       -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
       --ple /mnt/ct-nvme/llm-models/qwen4-unbound-strata/Qwen4-35B-A3B-PLE-Q4.gguf
       --mmproj /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/mmproj-BF16.gguf
+      --no-mmproj-offload
       --ctx-size ${ctx-size-long}
       -ngl 99 --swa-full --jinja --flash-attn on --reasoning-preserve
       --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU
@@ -326,7 +327,7 @@ models:
 
   # ---------------------------------------------------------------
   # Qwen3.5-4B advisor (Vulkan) - Q4_K_M (2.74 GB), 32K context, q8_0 KV
-  # Fully local agent-end advisor, concurrent with any large LLM and speech via matrix.
+  # Fully local agent-end advisor; matrix allows it with an LLM when VRAM fits.
   # Source: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
   # ---------------------------------------------------------------
   "qwen3.5-4b-advisor":
@@ -334,7 +335,7 @@ models:
       ${vulkan-server-master}
       --port ${PORT} --host 127.0.0.1
       -m /mnt/ct-nvme/llm-models/qwen3.5-4b/Qwen3.5-4B-Q4_K_M.gguf
-      --ctx-size 65536
+      --ctx-size 32768
       -ngl 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 2048 --ctx-checkpoints 8
       ${kv-q8}
@@ -346,7 +347,7 @@ models:
       in: [text]
       out: [text]
       tools: true
-      context: 65536
+      context: 32768
     metadata:
       max_tokens: 8192
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: low }
@@ -407,7 +408,8 @@ models:
 
   # ---------------------------------------------------------------
   # Flint 1.1 40B-A2.5B (llama.cpp Vulkan) - UD-Q3_K_XL (18.5 GB), text only
-  # 262,144 (256K) context, q8_0 KV; SWA ring cache (no --swa-full), no drafter.
+  # 262,144 (256K) context, q4_0 KV; SWA ring cache (no --swa-full), no drafter.
+  # q4 KV (not q8) leaves room for TTS/STT alongside the model.
   # Official Strata 0.2.40 has no native Flint engine, so this uses llama.cpp's flint arch.
   # Source: https://huggingface.co/unsloth/flint-v1.1-GGUF
   # ---------------------------------------------------------------
@@ -419,7 +421,7 @@ models:
       --ctx-size 262144
       -ngl 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 8192 --ctx-checkpoints 32
-      ${kv-q8}
+      ${kv-q4}
       --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
@@ -538,5 +540,10 @@ matrix:
   sets:
     llms: "o | q | qt | qs | i | it | t | tt | ts | tst | mg | mgl | f | fp | i2"
     speech: "tts & stt"
-    # One large LLM may run with TTS/STT, the 4B advisor, or both.
-    voice: "+llms & a & tts & stt"
+    # VRAM measured 2026-12-26: TTS+STT = 2.75 GB, 4B advisor = 3.64 GB (32K ctx).
+    # Every LLM leaves room for TTS+STT (tightest: qwen4-unbound-llamacpp 2.93 GB free).
+    voice: "+llms & tts & stt"
+    # The advisor fits alongside only these LLMs (free VRAM >= 3.64 GB).
+    advisor: "(i | tt | ts | tst | mgl | f | fp | i2) & a"
+    # Advisor + TTS+STT fits only with tess-4.5 Strata (6.70 GB free vs 6.39 GB needed).
+    voice_full: "(ts | tst) & a & tts & stt"
