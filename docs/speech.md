@@ -39,6 +39,22 @@ Clients:
 | Open WebUI | base URL `http://192.168.100.19:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://192.168.100.19:8003/v1`, voice `aiden` |
 | Paseo | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
 
+## Glossary and stack
+
+**VAD (Voice Activity Detection)** is a lightweight model, Silero VAD v5 here, that classifies microphone audio as speech or silence/noise and emits `speech_started` and `speech_stopped` events. It does not transcribe words, identify sound categories, or cancel echo. HF uses VAD to segment user turns and avoid sending silence to STT. **Endpointing** is the decision that a user finished speaking: VAD speech-stopped, silence duration, and optionally Smart Turn. Speaker TTS can false-trigger VAD, which is the echo feedback loop.
+
+| Term | Meaning |
+|---|---|
+| **Open WebUI realtime bridge** | Browser captures mic audio with an AudioWorklet and sends PCM over WebSocket to Open WebUI; Open WebUI opens a WebSocket to the Go shim. The browser plays TTS audio and pauses or cancels playback on VAD and transcript events. |
+| **Go realtime shim** (`speech-omp-proxy`, `:8767`) | WebSocket policy proxy between Open WebUI and HF. Forces `create_response=false` and `interrupt_response=false`, hides speech during active responses, routes steering/follow-up/interrupt phrases, and applies the lexical echo guard. |
+| **HF speech-to-speech server** (`speech-to-speech serve`, `:8765`) | Core realtime pipeline server. Speaks the OpenAI Realtime WebSocket subset and orchestrates VAD, STT, LLM, and TTS. It is not a single model. |
+| **STT (Speech-to-Text)** | Converts a speech segment to text. Here Cohere Transcribe 2.0 through llama-swap on `:9900`. `--enable_live_transcription` re-sends the growing utterance to `/v1/audio/transcriptions` for partials. |
+| **LLM / agent stage** | HF calls OpenAI-compatible Chat Completions at the Go OMP adapter on `:8766`. The adapter is not a model; it maps user text to a long-lived `omp --mode rpc` process, which holds the coding model, tools, rules, and session files. |
+| **TTS (Text-to-Speech)** | `speech-tts-proxy` on `:8003` cleans and normalizes code and markdown, then forwards text to llama-swap on `:9900` (`Qwen3-TTS`), which streams speech audio back. |
+| **AEC (Acoustic Echo Cancellation)** | Signal processing that removes speaker playback from microphone input using a far-end reference. Headphones avoid the loop physically. Browser/WebAudio echo cancellation is weaker than native voice processing or WebRTC AEC. |
+| **Lexical echo guard** | Text-level matching in the Go shim. Compares transcripts with recent assistant speech and drops or strips echoes. It does not cancel sound; it catches echoes that already reached VAD or STT. |
+| **Barge-in** | Interrupting assistant playback or work by speaking. Here it happens through anchored interrupt phrases or hidden steering/follow-up. |
+
 ## TTS model choice
 
 Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Kokoro stays installed in Speaches as a CPU fallback for speech output; dictation uses Cohere Transcribe 2 on the GPU.
