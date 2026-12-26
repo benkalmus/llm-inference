@@ -1,0 +1,4 @@
+# Voice proxy overlay: keep interactive OMP advisor and autoResume, but disable both for voice sessions.
+advisor:
+  enabled: false
+autoResume: false

@@ -32,6 +32,7 @@ type config struct {
 	ompBin           string
 	ompModel         string
 	ompCwd           string
+	ompConfig        string
 	voicePrompt      string
 	modelName        string
 	heartbeat        time.Duration
@@ -146,6 +147,7 @@ func parseFlags() (config, error) {
 	flag.StringVar(&cfg.ompBin, "omp-bin", "omp", "OMP executable")
 	flag.StringVar(&cfg.ompModel, "omp-model", "", "Optional OMP model flag; empty uses OMP settings")
 	flag.StringVar(&cfg.ompCwd, "omp-cwd", home, "Working directory for the OMP session")
+	flag.StringVar(&cfg.ompConfig, "omp-config", "", "Optional OMP config overlay passed with --config")
 	flag.StringVar(&cfg.voicePrompt, "voice-prompt", voicePrompt, "System prompt appended to every OMP session")
 	flag.StringVar(&cfg.modelName, "model-name", chatserver.DefaultModelName, "Model id advertised by /v1/models")
 	flag.DurationVar(&cfg.heartbeat, "heartbeat-interval", 5*time.Second, "Interval between SSE keepalives")
@@ -169,6 +171,9 @@ func buildOmpCommand(cfg config, sessionID string) []string {
 	}
 	if sessionID != "" {
 		command = append(command, "--session-id", sessionID)
+	}
+	if cfg.ompConfig != "" {
+		command = append(command, "--config", cfg.ompConfig)
 	}
 	if cfg.ompModel != "" {
 		command = append(command, "--model", cfg.ompModel)

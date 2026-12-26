@@ -13,6 +13,7 @@ ExecStart=%h/repos/llm-inference/configs/run-speech-omp-proxy.sh \
   --port 8766 \
   --omp-bin /home/linuxbrew/.linuxbrew/bin/omp \
   --omp-cwd %h \
+  --omp-config %h/repos/llm-inference/configs/voice-omp-overlay.yml \
   --realtime-listen 192.168.100.19:8767 \
   --realtime-upstream ws://192.168.100.19:8765/v1/realtime
 Restart=on-failure

@@ -20,3 +20,12 @@ func TestBuildOmpCommandIncludesSessionID(t *testing.T) {
 		t.Fatalf("buildOmpCommand(legacy) = %v, want no --session-id", legacy)
 	}
 }
+
+func TestBuildOmpCommandIncludesOverlayConfig(t *testing.T) {
+	cfg := config{ompBin: "omp", ompCwd: "/tmp", ompConfig: "/etc/voice-overlay.yml"}
+	command := buildOmpCommand(cfg, "")
+	idx := slices.Index(command, "--config")
+	if idx < 0 || idx+1 >= len(command) || command[idx+1] != cfg.ompConfig {
+		t.Fatalf("buildOmpCommand() = %v, want --config %s", command, cfg.ompConfig)
+	}
+}
