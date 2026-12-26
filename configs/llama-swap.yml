@@ -58,8 +58,8 @@ models:
       --ctx-size ${ctx-size}
       ${base-flags}
       ${kv-q4}
-      --temp 0.8 --top-k 40 --top-p 0.95
-      --repeat-penalty 1.1
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0.0
+      --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     name: ornith-1.0
     capabilities:
@@ -88,7 +88,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       ${mtp-flags}
-      --temp 0.7 --top-k 20 --top-p 0.95 --min-p 0.0
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.5 --repeat-last-n 512
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
@@ -120,7 +120,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       ${mtp-flags}
-      --temp 0.7 --top-k 20 --top-p 0.95 --min-p 0.0
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.5 --repeat-last-n 512
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     name: Qwen4 35B-A3B Unbound v1.1 (llama.cpp, text)
@@ -177,7 +177,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       --spec-type draft-dspark --spec-draft-n-max 3
-      --temp 1.0 --top-k 64 --repeat-penalty 1.0
+      --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "inkling2mini"
@@ -207,7 +207,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       --spec-type draft-dspark --spec-draft-n-max 3
-      --temp 1.0 --top-k 64 --repeat-penalty 1.0
+      --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     name: Inkling2Mini (llama.cpp, text)
     capabilities:
@@ -236,7 +236,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       --spec-type draft-dspark --spec-draft-n-max 7
-      --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 --repeat-penalty 1.0
+      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "tess-llamacpp"
@@ -266,7 +266,7 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       --spec-type draft-dspark --spec-draft-n-max 7
-      --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 --repeat-penalty 1.0
+      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     name: Tess 4.5 26B A3B (llama.cpp, text)
     capabilities:
@@ -338,7 +338,7 @@ models:
       -ngl 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 2048 --ctx-checkpoints 8
       ${kv-q8}
-      --temp 0.3 --top-p 0.95 --top-k 20 --repeat-penalty 1.0
+      --temp 0.3 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     ttl: 300
     name: Qwen3.5 4B Advisor (local)
@@ -391,7 +391,7 @@ models:
       -ngl 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 16384 --ctx-checkpoints 32
       ${kv-q8}
-      --temp 1.0 --top-p 0.95 --top-k 64 --repeat-penalty 1.0
+      --temp 1.0 --top-p 0.95 --top-k 64 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "muse-glimmer-llamacpp"
@@ -420,7 +420,7 @@ models:
       -ngl 99 --jinja --flash-attn on --reasoning-preserve
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q8}
-      --temp 1.0 --top-p 0.95 --top-k 20 --repeat-penalty 1.0
+      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "flint-1.1"
