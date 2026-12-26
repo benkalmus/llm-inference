@@ -12,12 +12,11 @@
 # - Over ~23 GB total -> KV silently splits to host RAM, PCIe collapse.
 #   Spill? Lower ctx-size or weight quant first.
 healthCheckTimeout: 300 # vLLM first boot (compile + cudagraph capture) exceeds this; later boots are faster. Bump if needed.
-globalTTL: 600
+# All models stay loaded this long after the last request; per-model ttl overrides win.
+# Anchor so the voice models below reuse the same window from one definition.
+globalTTL: &global-ttl 900
 
 macros:
-  # Voice-stack models stay loaded this long after the last request so the next
-  # call pays no cold load. Raise together with globalTTL when adding speakers.
-  "voice-ttl": 900
   "ctx-size": 90000
   "ctx-size-moe": 90000
   "ctx-size-long": 393216
@@ -344,7 +343,7 @@ models:
       ${kv-q8}
       --temp 0.3 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
-    ttl: ${voice-ttl}
+    ttl: *global-ttl
     name: Qwen3.5 4B Advisor (local)
     capabilities:
       in: [text]
@@ -503,7 +502,7 @@ models:
     proxy: http://127.0.0.1:${PORT}
     unlisted: true   # hidden from /v1/models so omp discovery lists only chat models; still requestable by ID
     checkEndpoint: /health
-    ttl: ${voice-ttl}
+    ttl: *global-ttl
 
   # ---------------------------------------------------------------
   # Cohere Transcribe 2 Q4_K (speech.cpp Vulkan) - STT for omp and Open WebUI.
@@ -518,7 +517,7 @@ models:
     proxy: http://127.0.0.1:${PORT}
     unlisted: true   # hidden from /v1/models so omp discovery lists only chat models; still requestable by ID
     checkEndpoint: /health
-    ttl: ${voice-ttl}
+    ttl: *global-ttl
 
 matrix:
   vars:
