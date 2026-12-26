@@ -15,13 +15,12 @@
   - Benchmarks: Open ASR Leaderboard https://huggingface.co/spaces/hf-audio/open_asr_leaderboard; TheWhisper snapshot https://github.com/TheStageAI/TheWhisper/blob/main/benchmark/README.md; VoiceCodeBench https://besimple.ai/leaderboards/voice-code-bench and https://huggingface.co/blog/voice-code-bench.
 
 ## Voice realtime progress narration
-- [ ] Emit reassuring progress speech from the Go OMP adapter while an OMP turn runs.
-  - Current gap: streaming Chat Completions sends only SSE keepalive comments until the final OMP reply, so HF has no text delta to synthesize.
-  - Approach: timer in `speech-omp-proxy/internal/chatserver/server.go`; first phrase after about 1.5 s, repeat every 15-20 s; stop on completion, disconnect, or interrupt; skip warmup, compaction, and non-streaming requests.
-  - HF buffers the last sentence of a stream. Send two sentences per update so the first flushes immediately, for example `Working on it. One moment.` and `Still working on it. Give me a second.`. The held second sentence is spoken before the next update or the final answer. Patching HF sentence batching is only needed for exact single-phrase updates.
-  - Decide whether the shim strips progress sentences from `response.output_audio_transcript.*` before Open WebUI saves the assistant transcript, or leaves them visible.
+- [x] Emit reassuring progress speech from the Go OMP adapter while an OMP turn runs.
+  - Implemented in `speech-omp-proxy/internal/chatserver/progress.go` and `server.go`: first phrase after 1.5 s, repeat every random 15–22 s, rotating two-sentence phrases, stop before final chunks, skip warmup/compaction/non-streaming.
+  - HF holds the last sentence of a stream; progress updates send two sentences so the first flushes immediately and the held second sentence is spoken before the next update or final answer.
+  - Tests cover slow progress before final answer, fast streams without progress, non-chat skipping, and interval bounds.
+  - Open question: decide whether to strip progress sentences from `response.output_audio_transcript.*` before Open WebUI saves the assistant transcript, or keep them visible.
   - Optional: use OMP RPC `tool_execution_start` events to choose context-aware phrases such as `Let me look that up.`.
-  - Tests: slow backend emits progress before the final answer; fast backend emits none; timer stops on completion and cancellation; SSE keepalives still work.
 
 ## Echo on Firefox Mobile Android
 - [ ] Verify Firefox Mobile Android `getUserMedia` `echoCancellation` settings and speaker/microphone routing. The browser runs on an Android phone, not on cachyos; cachyos PipeWire/VBAN routing is unrelated.

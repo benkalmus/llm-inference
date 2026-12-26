@@ -19,7 +19,7 @@ ExecStart=%h/repos/speech-to-speech/.venv/bin/speech-to-speech serve \
   --openai_tts_base_url http://127.0.0.1:8003/v1 \
   --openai_tts_api_key= \
   --openai_tts_model Qwen3-TTS-12Hz-1.7B-CustomVoice \
-  --openai_tts_voice aiden \
+  --openai_tts_voice ryan \
   --openai_tts_response_format wav \
   --llm_backend chat-completions \
   --model_name omp \

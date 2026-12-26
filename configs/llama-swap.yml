@@ -486,7 +486,7 @@ models:
   "Qwen3-TTS-12Hz-1.7B-CustomVoice":
     cmd: >
       ${speech-bin} serve qwen3-tts-1.7b:q6_k
-      --host 127.0.0.1 --port ${PORT} --language en --voice aiden
+      --host 127.0.0.1 --port ${PORT} --language en --voice ryan
       --instructions "Speak calmly in a warm, mature tone."
     env:
       - "SPEECH_NO_UPDATE_CHECK=1"

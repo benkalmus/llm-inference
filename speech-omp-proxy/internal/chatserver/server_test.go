@@ -120,8 +120,8 @@ func TestLocalCompactionSummaryIgnoresToolOutput(t *testing.T) {
 }
 
 func TestBuildStreamChunksIncludesUsageOnlyWhenRequested(t *testing.T) {
-	withoutUsage := buildStreamChunks("hi", "omp", false)
-	withUsage := buildStreamChunks("hi", "omp", true)
+	withoutUsage := buildStreamChunksFor("chatcmpl-test", 1, "hi", "omp", false)
+	withUsage := buildStreamChunksFor("chatcmpl-test", 1, "hi", "omp", true)
 
 	var combined strings.Builder
 	for _, chunk := range withoutUsage {

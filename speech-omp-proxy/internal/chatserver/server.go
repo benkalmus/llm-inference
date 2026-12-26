@@ -22,10 +22,13 @@ type Backend interface {
 
 // Service serves the Chat Completions adapter over HTTP.
 type Service struct {
-	backend      Backend
-	defaultModel string
-	heartbeat    time.Duration
-	logf         func(format string, args ...any)
+	backend             Backend
+	defaultModel        string
+	heartbeat           time.Duration
+	progressFirstDelay  time.Duration
+	progressIntervalMin time.Duration
+	progressIntervalMax time.Duration
+	logf                func(format string, args ...any)
 }
 
 // NewService creates a Chat Completions service.
@@ -37,10 +40,13 @@ func NewService(backend Backend, defaultModel string, heartbeat time.Duration) *
 		heartbeat = 5 * time.Second
 	}
 	return &Service{
-		backend:      backend,
-		defaultModel: defaultModel,
-		heartbeat:    heartbeat,
-		logf:         log.Printf,
+		backend:             backend,
+		defaultModel:        defaultModel,
+		heartbeat:           heartbeat,
+		progressFirstDelay:  defaultProgressFirstDelay,
+		progressIntervalMin: defaultProgressIntervalMin,
+		progressIntervalMax: defaultProgressIntervalMax,
+		logf:                log.Printf,
 	}
 }
 
@@ -153,13 +159,21 @@ func (s *Service) handleStream(w http.ResponseWriter, r *http.Request, request R
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	writer := &sseWriter{w: w, flusher: flusher}
+	streamID := completionID()
+	created := time.Now().Unix()
 	stopKeepalive := make(chan struct{})
 	keepaliveDone := make(chan struct{})
 	go s.keepalive(ctx, cancel, writer, stopKeepalive, keepaliveDone)
+	stopProgress := make(chan struct{})
+	progressDone := make(chan struct{})
+	progress := &streamProgress{service: s, writer: writer, request: request, id: streamID, created: created}
+	go progress.run(ctx, cancel, stopProgress, progressDone)
 
 	text, err := s.Generate(ctx, request)
 	close(stopKeepalive)
+	close(stopProgress)
 	<-keepaliveDone
+	<-progressDone
 
 	if err != nil {
 		if ctx.Err() != nil {
@@ -168,12 +182,8 @@ func (s *Service) handleStream(w http.ResponseWriter, r *http.Request, request R
 		writeStreamError(writer, err.Error())
 		return
 	}
-	for _, chunk := range buildStreamChunks(text, request.Model, request.IncludeUsage) {
-		encoded, marshalErr := json.Marshal(chunk)
-		if marshalErr != nil {
-			continue
-		}
-		if writeErr := writer.write(append(append([]byte("data: "), encoded...), '\n', '\n')); writeErr != nil {
+	for _, chunk := range buildStreamChunksFor(streamID, created, text, request.Model, request.IncludeUsage) {
+		if writeErr := writeSSEChunk(writer, chunk); writeErr != nil {
 			return
 		}
 	}
@@ -203,6 +213,14 @@ func (s *Service) keepalive(
 			}
 		}
 	}
+}
+
+func writeSSEChunk(writer *sseWriter, chunk chunkPayload) error {
+	encoded, err := json.Marshal(chunk)
+	if err != nil {
+		return err
+	}
+	return writer.write(append(append([]byte("data: "), encoded...), '\n', '\n'))
 }
 
 func writeStreamError(writer *sseWriter, message string) {

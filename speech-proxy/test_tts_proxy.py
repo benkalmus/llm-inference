@@ -66,7 +66,7 @@ class NormalizeRequestTests(unittest.TestCase):
             {
                 "input": "Hello there.",
                 "model": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
-                "voice": "aiden",
+                "voice": "ryan",
                 "language": "en",
                 "instructions": "Speak calmly in a warm, mature tone.",
                 "response_format": "wav",
@@ -165,7 +165,7 @@ class TTSProxyTests(unittest.TestCase):
 
         self.assertEqual(received["path"], "/v1/audio/speech")
         self.assertEqual(received["body"]["input"], "Hello world.")
-        self.assertEqual(received["body"]["voice"], "aiden")
+        self.assertEqual(received["body"]["voice"], "ryan")
         self.assertEqual(received["body"]["response_format"], "wav")
 
 

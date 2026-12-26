@@ -19,7 +19,7 @@ WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable fr
 
 The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
 
-- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q6_k --language en --voice aiden --instructions "Speak calmly in a warm, mature tone."`.
+- `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q6_k --language en --voice ryan --instructions "Speak calmly in a warm, mature tone."`.
 - `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q6_k --language en`.
 
 Both speech entries are marked `unlisted: true` in `configs/llama-swap.yml`. They do not appear in llama-swap's `GET /v1/models`, so omp's `llama-cpp` discovery lists only chat models; they remain requestable by exact model ID for the clients below.
@@ -34,8 +34,8 @@ Clients:
 
 | Client | STT | TTS |
 |---|---|---|
-| omp dictation | `cachyos-speech-stt`, model `cohere-transcribe-2.0` | `cachyos-qwen-tts`, model `Qwen3-TTS-12Hz-1.7B-CustomVoice`, voice `aiden` |
-| Open WebUI | base URL `http://192.168.100.19:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://192.168.100.19:8003/v1`, voice `aiden` |
+| omp dictation | `cachyos-speech-stt`, model `cohere-transcribe-2.0` | `cachyos-qwen-tts`, model `Qwen3-TTS-12Hz-1.7B-CustomVoice`, voice `ryan` |
+| Open WebUI | base URL `http://192.168.100.19:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://192.168.100.19:8003/v1`, voice `ryan` |
 
 ## Glossary and stack
 
@@ -57,7 +57,7 @@ Clients:
 
 Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Dictation uses Cohere Transcribe 2 on the GPU.
 
-The speech server uses voice `aiden` with the default instruction:
+The speech server uses voice `ryan` with the default instruction:
 
 ```text
 Speak calmly in a warm, mature tone.
@@ -116,7 +116,7 @@ It removes or rewrites text that TTS handles badly:
 
 If the cleaned reply is empty, it speaks a short status such as "I've put the code in the reply."
 
-It also maps old or unsupported fields: unknown voices become `aiden`, unsupported response formats become `wav`, and unsupported options such as `speed` are dropped before the Qwen3-TTS backend sees them.
+It also maps old or unsupported fields: unknown voices become `ryan`, unsupported response formats become `wav`, and unsupported options such as `speed` are dropped before the Qwen3-TTS backend sees them.
 
 Unit tests:
 
@@ -177,7 +177,7 @@ The browser runs on an Android phone in Firefox Mobile with Open WebUI; cachyos 
 --openai_tts_base_url http://127.0.0.1:8003/v1 \
 --openai_tts_api_key= \
 --openai_tts_model Qwen3-TTS-12Hz-1.7B-CustomVoice \
---openai_tts_voice aiden \
+--openai_tts_voice ryan \
 --openai_tts_response_format wav
 ```
 
@@ -202,7 +202,7 @@ Open WebUI Admin Settings -> Audio -> Realtime should point at the Go shim, whic
 | API base URL | `http://192.168.100.19:8767/v1` |
 | API key | any nonempty dummy value, for example `speech-local` |
 | Model | `omp` (HF ignores the query parameter) |
-| Voice | `aiden` |
+| Voice | `ryan` |
 | Transcription model | `cohere-transcribe-2.0` |
 
 Open WebUI upstream carries a small patch on branch `voice/chat-id-header` in the `benkalmus/open-webui` fork: the realtime backend adds `X-OpenWebUI-Chat-Id` to the upstream WebSocket handshake. The Go shim consumes the header and does not forward it to HF. On opti, the fork lives at `~/repos/open-webui`; `~/repos/ollama-openwebui/docker-compose.yml` builds its custom layer from the locally built `open-webui-voice:local` source image, and `~/repos/ollama-openwebui/update.sh` pulls the branch, rebuilds that image, and restarts the container.
@@ -242,12 +242,10 @@ The Go tests cover RPC transport and chunk reassembly, abort and steering agains
 
 ## Progress narration
 
-`omp-config/omp/.omp/agent/extensions/voice-progress.ts` plays short progress phrases through the same proxy when an omp turn runs long:
+Two independent paths cover long pauses:
 
-- after 1.8 s: "Working on it."
-- after another 20 s: "Still looking into it."
-
-It only runs in the main interactive omp session, not subagents. Phrases are cached under `~/.cache/omp-voice-progress/`. Restart omp after changing the extension.
+- **Realtime Open WebUI voice:** `speech-omp-proxy` streams short Chat Completions text deltas while an OMP chat turn is still running. The first update is emitted after 1.5 s; later updates repeat after a random 15–22 s delay, rotating two-sentence phrases such as "Working on it. One moment." and "Still working on it. Give me a second." The progress timer stops before the final answer chunks. HF either flushes the first sentence immediately or holds the last sentence in its sentence buffer, then speaks the buffered sentence before the final answer; TTS requests stay sequential, so progress speech does not overlap the model's actual answer. Warmup, compaction, and non-streaming requests are skipped. Progress text currently remains visible in the Open WebUI transcript.
+- **omp dictation/TUI:** `omp-config/omp/.omp/agent/extensions/voice-progress.ts` plays short progress phrases through the same proxy when an omp turn runs long: "Working on it." after 1.8 s and "Still looking into it." after another 20 s. It only runs in the main interactive omp session, not subagents. Phrases are cached under `~/.cache/omp-voice-progress/` with the voice name in the cache key. Restart omp after changing the extension.
 
 ## Operations
 

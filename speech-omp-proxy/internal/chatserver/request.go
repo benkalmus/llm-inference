@@ -314,9 +314,7 @@ func buildCompletion(text string, model string) completionPayload {
 	}
 }
 
-func buildStreamChunks(text string, model string, includeUsage bool) []chunkPayload {
-	id := completionID()
-	created := time.Now().Unix()
+func buildStreamChunksFor(id string, created int64, text string, model string, includeUsage bool) []chunkPayload {
 	stop := "stop"
 	chunks := []chunkPayload{
 		{
@@ -340,4 +338,14 @@ func buildStreamChunks(text string, model string, includeUsage bool) []chunkPayl
 		})
 	}
 	return chunks
+}
+
+func buildContentDeltaChunk(id string, created int64, model string, content string) chunkPayload {
+	return chunkPayload{
+		ID:      id,
+		Object:  "chat.completion.chunk",
+		Created: created,
+		Model:   model,
+		Choices: []chunkChoice{{Index: 0, Delta: chunkDelta{Content: content}}},
+	}
 }
