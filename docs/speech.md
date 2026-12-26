@@ -205,7 +205,7 @@ Open WebUI Admin Settings -> Audio -> Realtime should point at the Go shim, whic
 | Voice | `aiden` |
 | Transcription model | `cohere-transcribe-2.0` |
 
-Open WebUI upstream carries a small patch on branch `voice/chat-id-header` in the `benkalmus/open-webui` fork: the realtime backend adds `X-OpenWebUI-Chat-Id` to the upstream WebSocket handshake. The Go shim consumes the header and does not forward it to HF.
+Open WebUI upstream carries a small patch on branch `voice/chat-id-header` in the `benkalmus/open-webui` fork: the realtime backend adds `X-OpenWebUI-Chat-Id` to the upstream WebSocket handshake. The Go shim consumes the header and does not forward it to HF. On opti, the fork lives at `~/repos/open-webui`; `~/repos/ollama-openwebui/docker-compose.yml` builds its custom layer from the locally built `open-webui-voice:local` source image, and `~/repos/ollama-openwebui/update.sh` pulls the branch, rebuilds that image, and restarts the container.
 
 Optional flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), `--heartbeat-interval <seconds>` changes the SSE keepalive interval, `--realtime-listen` changes the shim listen address (empty disables it), `--realtime-upstream` changes the HF WebSocket URL, and `--session-map` changes the chat-to-OMP-session store path. The default model id advertised to HF is `omp`.
 
