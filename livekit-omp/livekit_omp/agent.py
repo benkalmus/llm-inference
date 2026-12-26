@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 
 from livekit.agents import (
@@ -19,6 +21,7 @@ from .config import Settings
 from .worker_client import WorkerClient, WorkerError
 
 logger = logging.getLogger("livekit-omp")
+VOICE_EVENT_TOPIC = "omp.voice"
 
 VOICE_INSTRUCTIONS = """You are a fast, natural voice assistant with a background OMP worker on the user's machine.
 Answer ordinary conversation and quick questions yourself immediately.
@@ -107,6 +110,58 @@ def log_conversation_item(event) -> None:
         logger.info("conversation_item role=%s text=%s", role, text.replace("\n", " "))
 
 
+async def publish_voice_events(room, queue: asyncio.Queue[dict]) -> None:
+    while True:
+        payload = await queue.get()
+        try:
+            await room.local_participant.publish_data(
+                json.dumps(payload, separators=(",", ":")),
+                reliable=True,
+                topic=VOICE_EVENT_TOPIC,
+            )
+        except Exception:
+            logger.warning("voice event publish failed", exc_info=True)
+
+
+def register_voice_events(session: AgentSession, room) -> asyncio.Task:
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+
+    def emit(payload: dict) -> None:
+        queue.put_nowait(payload)
+
+    def on_conversation_item(event) -> None:
+        log_conversation_item(event)
+        item = getattr(event, "item", None)
+        role = getattr(item, "role", "")
+        text = (getattr(item, "text_content", None) or "").strip()
+        if role == "assistant" and text:
+            emit({"type": "assistant_text", "text": text})
+
+    def on_user_transcribed(event) -> None:
+        if event.is_final:
+            text = event.transcript.strip()
+            if text:
+                emit({"type": "user_transcript", "text": text})
+
+    def on_user_state(event) -> None:
+        if event.new_state == "speaking" and event.old_state != "speaking":
+            emit({"type": "user_speaking", "speaking": True})
+        elif event.old_state == "speaking" and event.new_state != "speaking":
+            emit({"type": "user_speaking", "speaking": False})
+
+    def on_agent_state(event) -> None:
+        if event.new_state == "speaking" and event.old_state != "speaking":
+            emit({"type": "agent_speaking", "speaking": True})
+        elif event.old_state == "speaking" and event.new_state != "speaking":
+            emit({"type": "agent_speaking", "speaking": False})
+
+    session.on("conversation_item_added", on_conversation_item)
+    session.on("user_input_transcribed", on_user_transcribed)
+    session.on("user_state_changed", on_user_state)
+    session.on("agent_state_changed", on_agent_state)
+    return asyncio.create_task(publish_voice_events(room, queue), name="voice-events-publisher")
+
+
 def build_session(settings: Settings) -> AgentSession:
     if not settings.llm_api_key:
         raise RuntimeError("OPENROUTER_API_KEY is required for the conversational LLM")
@@ -153,10 +208,11 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     ctx.add_shutdown_callback(worker.close)
 
     session = build_session(settings)
-    session.on("conversation_item_added", log_conversation_item)
+    publisher = register_voice_events(session, ctx.room)
 
     @session.on("close")
     def on_session_close(event) -> None:
+        publisher.cancel()
         reason = getattr(event, "reason", "session closed")
         logger.info("LiveKit voice agent session closed reason=%s chat_id=%s", reason, chat_id)
         ctx.shutdown(reason=f"session closed: {reason}")
