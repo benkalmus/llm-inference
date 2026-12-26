@@ -9,10 +9,10 @@ Local speech for omp, Open WebUI, and Paseo runs on cachyos. opti no longer runs
 | `speaches` | cachyos Docker | `0.0.0.0:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
 | `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
 | `speech-tts-proxy.service` | cachyos systemd user | `0.0.0.0:8003` | Local custom TTS cleanup proxy in front of llama-swap |
-| `speech-omp-proxy.service` | cachyos systemd user | `127.0.0.1:8766` | OMP Chat Completions adapter for the HF realtime voice server |
+| `speech-omp-proxy.service` | cachyos systemd user | `127.0.0.1:8766`, `192.168.100.19:8767` | Go OMP Chat Completions adapter and Realtime voice policy shim |
 | `speech-realtime.service` | cachyos systemd user | `192.168.100.19:8765` | Hugging Face speech-to-speech realtime server for Open WebUI voice |
 
-WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback. The HF realtime server listens on `192.168.100.19:8765` without its own authentication so the Open WebUI container on opti can reach it. Keep Open WebUI authentication enabled.
+WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback. The Realtime shim listens on `192.168.100.19:8767` and the HF realtime server listens on `192.168.100.19:8765`, both without their own authentication so the Open WebUI container on opti can reach them. Keep Open WebUI authentication enabled.
 
 ### Why each service exists
 
@@ -111,24 +111,43 @@ cd ~/repos/llm-inference/speech-proxy
 /usr/bin/python3 -m unittest -v test_tts_proxy.py
 ```
 
-## Realtime voice OMP adapter
+## Realtime voice OMP adapter and policy shim
 
-Open WebUI Realtime keeps using the Hugging Face Speech-to-Speech server as its voice front end. The HF server uses the local OMP adapter as its Chat Completions LLM backend:
+Open WebUI Realtime talks to a Go policy shim in `speech-omp-proxy/`. The shim sits between Open WebUI and the Hugging Face Speech-to-Speech server, and the same process serves the OMP Chat Completions adapter:
 
 ```text
-Open WebUI voice -> HF speech-to-speech (VAD, STT, TTS) -> omp_proxy.py (127.0.0.1:8766) -> persistent omp --mode rpc session
+Open WebUI voice -> Go realtime shim (192.168.100.19:8767) -> HF speech-to-speech (192.168.100.19:8765) -> Go OMP adapter (127.0.0.1:8766) -> persistent omp --mode rpc session
 ```
 
-`speech-proxy/omp_proxy.py` exposes `POST /v1/chat/completions`, `GET /v1/models`, and `GET /health`. It starts one long-lived `omp --mode rpc` process with `--no-session --auto-approve --allow-home --cwd ~`, so voice requests have the normal OMP tools and full machine access. The adapter appends a short voice prompt and does not change Open WebUI.
+`speech-omp-proxy/` replaces the former `speech-proxy/omp_proxy.py` and `omp_rpc.py`. Build the binary after checkout:
 
-What the adapter owns:
+```sh
+cd ~/repos/llm-inference/speech-omp-proxy
+go build -o speech-omp-proxy ./cmd/speech-omp-proxy
+```
 
+What the Go service owns:
+
+- `POST /v1/chat/completions`, `GET /v1/models`, and `GET /health` on `127.0.0.1:8766`. It starts one long-lived `omp --mode rpc --auto-approve --allow-home --cwd ~` process with the normal OMP tools and full machine access, plus a short appended voice prompt. OMP session persistence is enabled: OMP writes its session JSONL under `~/.omp/agent/sessions/` using the cwd-derived folder.
 - Only the final assistant message is sent back to HF, and only its `text` blocks. Thinking blocks, tool calls, tool results, bash/eval output, and assistant updates from earlier tool loops are ignored. If the final assistant message has no text, the adapter replies `Done.`
 - HF's non-streaming warmup probe (`You are a helpful assistant` / `Hello`) is answered locally with `Hello!` so startup does not consume an OMP turn.
-- HF's background history compaction requests are answered locally as deterministic JSON memory summaries without tool output. A changed conversation history, including one rewritten by HF compaction, restarts the OMP process for a clean session.
-- One persistent OMP process serves the active voice conversation. Continuing turns send only the new user message. Requests are serialized.
-- Streaming replies send SSE keepalives every 5 seconds while OMP works, which keeps HF's 20 second read timeout alive. If the client disconnects, the adapter sends OMP's `abort` command and terminates the process if it does not settle within 5 seconds.
+- HF's background history compaction requests are answered locally as deterministic JSON memory summaries without tool output. A changed conversation history, including one rewritten by HF compaction, restarts the OMP process for a clean conversation and a new saved OMP session.
+- Continuing turns send only the new user message. Requests are serialized. Streaming replies send SSE keepalives every 5 seconds while OMP works. If the client disconnects, the adapter sends OMP's `abort` command and terminates the process if it does not settle within 5 seconds.
 - Interactive OMP dialogs are cancelled instead of stalling the turn. Tool approvals are handled by `--auto-approve`.
+- The WebSocket shim on `192.168.100.19:8767` proxies `/v1/realtime` to HF `ws://192.168.100.19:8765/v1/realtime`. It forces HF `turn_detection.create_response=false` and `interrupt_response=false` so the shim owns interruption and response creation.
+- While a response is active, the shim suppresses `input_audio_buffer.speech_started` and ordinary transcripts to Open WebUI. That keeps Open WebUI playback running instead of clearing audio mid-sentence.
+- Ordinary speech while OMP is working goes to omp RPC `steer`; the hidden transcript is removed from HF conversation history so it is not replayed. Ordinary speech after OMP has finished the current turn is kept as a hidden HF user item; once `response.done` arrives the shim sends `response.create`, producing a normal follow-up turn.
+- Interrupt phrases are standalone utterances only, anchored to the whole transcript (never mid-sentence): `stop`, `stop that`, `stop talking`, `cancel it`, `cancel that`, `abort`, `hang on a second`, `hold on`, `wait a moment`, `never mind`, `forget it`, and polite prefixes/suffixes such as `please stop right now`. An interrupt forwards the transcript to Open WebUI so it clears playback and cancels the active response, removes the item from HF history, clears pending hidden follow-ups, and converts the browser's follow-up `response.create` into an empty completed response so OMP is not prompted with the interrupt phrase.
+- Speaker echo guard: the shim tracks assistant `response.output_audio_transcript.delta/done` text and audio duration. During an active response and estimated playback tail it suppresses VAD events, then drops transcripts that are a substring or at least 65 percent word overlap with recent assistant speech before interrupt/steer classification. This stops the assistant's own speaker audio from steering or interrupting itself. It is a lexical guard, not acoustic echo cancellation; headphones remain the most reliable full-duplex option.
+- Hidden steering/follow-up transcripts reach OMP and HF, and do not appear in Open WebUI chat history. OMP does store them in its saved session.
+
+### Echo feedback loop notes
+
+With speakers, the browser microphone captures assistant TTS audio. HF's server VAD remains active during assistant playback (`VAD/vad_handler.py:564-644`) and emits `speech_started` plus transcripts. Open WebUI already disables HF-side cancellation (`turn_detection.interrupt_response=false`, `create_response=false` at `routers/audio/realtime.py:486-499`), so HF logs `speech during response: interrupt_response disabled, ignoring`. The actual canceller is Open WebUI's browser: `RealtimeCall` pauses playback on every `speech_started` (`realtime.ts:366-371`) and calls `stopSpeaking()` on every non-empty transcript (`realtime.ts:374-387`), which sends `response.cancel` and clears the AudioWorklet queue (`realtime.ts:683-709`). With headphones there is no acoustic loop, so conversation flows normally.
+
+Open WebUI config cannot disable that browser behavior. `audio.realtime.input_params` is null and only affects `audio.input`; HF v1.1.0 applies only `threshold` and `silence_duration_ms` from `turn_detection`, and a partial `turn_detection` object replaces the whole object because of the dict spread. Raising threshold or `min_speech_ms` for HF only reduces sensitivity and hurts quiet barge-in. HF v1.1.0's server path has no echo-cancellation flag or VAD gate during playback; its local mic-blocking flags are for the `talk` client only.
+
+The browser requests `echoCancellation: true` (`realtime.ts:145-147`), but it was insufficient here. At inspection, cachyos PipeWire's default sink was `vban-sender` (network speakers), default source was the motherboard analog stereo input, and no PipeWire echo-cancel module was loaded. Web Audio AudioWorklet playback plus a network speaker sink can also sit outside the browser's AEC reference path. Check the browser host's sink and source first: use a local output, the Blue Snowball or intended call microphone, enable OS/PipeWire echo cancellation, or use headphones. The shim's policy suppression and lexical echo guard fix the self-interrupt/feedback path at the WebSocket boundary without disabling ordinary steering during work; headphones are still the most reliable full-duplex option.
 
 ### HF server flags
 
@@ -157,28 +176,30 @@ The LLM backend flags point HF at the OMP adapter:
 --responses_api_stream
 ```
 
-No API key is required for the loopback adapter. The adapter ignores HF's tool definitions and Open WebUI instructions, so voice turns go directly to the persistent OMP session with its appended voice prompt. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`, which the adapter unit loads when present. Never commit that file.
+No API key is required for the loopback adapter. The adapter ignores HF's tool definitions and Open WebUI instructions, so voice turns go directly to the persistent OMP session with its appended voice prompt. OMP uses its normal provider login and settings; if your provider uses environment variables, put them in `~/.config/speech-realtime.env`. The unit runs `configs/run-speech-omp-proxy.sh`, which sources the file with shell syntax before `exec`, so `export KEY=value` lines work and systemd never logs their contents. Never commit that file.
 
-Open WebUI Admin Settings -> Audio -> Realtime should point at HF:
+Open WebUI Admin Settings -> Audio -> Realtime should point at the Go shim, which proxies to HF:
 
 | Setting | Value |
 |---|---|
 | Enabled | on |
 | Provider | `openai` |
 | Auth type | `api_key` |
-| API base URL | `http://192.168.100.19:8765/v1` |
+| API base URL | `http://192.168.100.19:8767/v1` |
 | API key | any nonempty dummy value, for example `speech-local` |
 | Model | `omp` (HF ignores the query parameter) |
 | Voice | `aiden` |
 | Transcription model | `cohere-transcribe-2.0` |
 
-Optional adapter flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), and `--heartbeat-interval <seconds>` changes the SSE keepalive interval. The default model id advertised to HF is `omp`.
+Optional flags: `--omp-model <model>` pins the OMP model (default uses OMP's selected model), `--heartbeat-interval <seconds>` changes the SSE keepalive interval, `--realtime-listen` changes the shim listen address (empty disables it), and `--realtime-upstream` changes the HF WebSocket URL. The default model id advertised to HF is `omp`.
 
 ### Service and checks
 
-`configs/speech-omp-proxy.service` and `configs/speech-realtime.service` are tracked. Install and start them:
+`configs/speech-omp-proxy.service` and `configs/speech-realtime.service` are tracked. Build the Go binary, then install and start them:
 
 ```sh
+cd ~/repos/llm-inference/speech-omp-proxy
+go build -o speech-omp-proxy ./cmd/speech-omp-proxy
 ln -sfn ~/repos/llm-inference/configs/speech-omp-proxy.service ~/.config/systemd/user/
 ln -sfn ~/repos/llm-inference/configs/speech-realtime.service ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -187,16 +208,21 @@ curl http://127.0.0.1:8766/health
 curl http://192.168.100.19:8765/v1/pool
 ```
 
-`speech-realtime.service` expects the HF checkout and virtualenv at `~/repos/speech-to-speech`, and starts `llama-swap.service` and `speech-tts-proxy.service` when they are not already running. The adapter listens on loopback only. Anyone who can reach the LAN-bound HF server can ask OMP to run tools on this machine. Keep Open WebUI authentication enabled.
+`speech-realtime.service` expects the HF checkout and virtualenv at `~/repos/speech-to-speech`, and starts `llama-swap.service` and `speech-tts-proxy.service` when they are not already running. The Chat Completions adapter listens on loopback only; the Realtime shim listens on the LAN so Open WebUI can reach it. Anyone who can reach the LAN-bound shim or HF server can ask OMP to run tools on this machine. Keep Open WebUI authentication enabled.
 
 Tests:
 
 ```sh
+cd ~/repos/llm-inference/speech-omp-proxy
+gofmt -w cmd internal
+go build ./...
+go vet ./...
+go test -race ./...
 cd ~/repos/llm-inference/speech-proxy
-/usr/bin/python3 -m unittest -v
+/usr/bin/python3 -m unittest -v test_tts_proxy.py
 ```
 
-`test_omp_rpc.py` covers the RPC transport and abort path against `fake_omp_rpc.py`; `test_omp_proxy.py` covers request classification, conversation reuse, reply filtering, SSE keepalives, warmup, and compaction.
+The Go tests cover RPC transport and chunk reassembly, abort and steering against a fake OMP peer, conversation reuse, Chat Completions parsing/streaming/keepalives, anchored interrupt classification, WebSocket steering/follow-up/interrupt flows, session.update policy enforcement, and assistant-echo filtering.
 
 ## Progress narration
 
@@ -230,4 +256,5 @@ curl http://192.168.100.19:8003/v1/models
 curl http://192.168.100.19:9900/running
 curl http://127.0.0.1:8766/health        # OMP adapter, cachyos loopback
 curl http://192.168.100.19:8765/v1/pool   # HF realtime server, LAN
+ss -ltnp | grep -E ':(8766|8767)\b'       # Go adapter and realtime shim
 ```
