@@ -4,7 +4,9 @@
 // Source of truth: configs/llama-swap.yml models that declare `capabilities`
 // (in/out/tools/context) and `metadata` (max_tokens, reasoning, thinking).
 // Rewrites:
-//   - omp models.yml: providers.llama-cpp.models
+//   - omp models.yml: providers.llama-cpp.modelOverrides (discovery supplies
+//     id/name/context/input from llama-swap /v1/models; overrides add
+//     reasoning, thinking, maxTokens)
 //   - opencode.json: providers.llama-cpp.models
 // Everything else in both files (other providers, settings, comments) is kept.
 
@@ -56,22 +58,19 @@ function yamlScalar(value) {
   return /^[A-Za-z0-9][A-Za-z0-9 .,()+_-]*$/.test(value) ? value : JSON.stringify(value);
 }
 
-function renderOmpModels(models) {
+function renderOmpModelOverrides(models) {
   let out = "";
   for (const m of models) {
-    out += `      - id: ${m.id}\n`;
-    out += `        name: ${yamlScalar(m.name)}\n`;
+    out += `      ${yamlScalar(m.id)}:\n`;
     out += `        reasoning: ${m.reasoning}\n`;
-    out += `        input: [${m.input.join(", ")}]\n`;
-    out += `        contextWindow: ${m.context}\n`;
     if (m.maxTokens > 0) out += `        maxTokens: ${m.maxTokens}\n`;
+    if (!m.tools) out += "        supportsTools: false\n";
     if (m.thinking) {
       out += "        thinking:\n";
       out += `          mode: ${m.thinking.mode}\n`;
       if (m.thinking.efforts.length > 0) out += `          efforts: [${m.thinking.efforts.join(", ")}]\n`;
       if (m.thinking.defaultLevel) out += `          defaultLevel: ${m.thinking.defaultLevel}\n`;
     }
-    out += "        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }\n";
   }
   return out;
 }
@@ -79,7 +78,7 @@ function renderOmpModels(models) {
 function updateOmpModelsYml(text, models) {
   const lines = text.split("\n");
   let start = -1;
-  let modelsLine = -1;
+  let overridesLine = -1;
   for (let i = 0; i < lines.length; i++) {
     if (/^  llama-cpp:\s*$/.test(lines[i])) {
       start = i;
@@ -89,21 +88,21 @@ function updateOmpModelsYml(text, models) {
   if (start < 0) throw new Error("llama-cpp provider not found in omp models.yml");
   for (let i = start + 1; i < lines.length; i++) {
     if (/^  \S/.test(lines[i]) && !/^  llama-cpp:\s*$/.test(lines[i])) break;
-    if (/^    models:\s*$/.test(lines[i])) {
-      modelsLine = i;
+    if (/^    modelOverrides:\s*$/.test(lines[i])) {
+      overridesLine = i;
       break;
     }
   }
-  if (modelsLine < 0) throw new Error("models: not found under llama-cpp in omp models.yml");
-  let end = modelsLine + 1;
+  if (overridesLine < 0) throw new Error("modelOverrides: not found under llama-cpp in omp models.yml");
+  let end = overridesLine + 1;
   while (end < lines.length) {
     const line = lines[end];
     if (line.trim() !== "" && /^ {0,4}\S/.test(line)) break;
     end++;
   }
-  const before = lines.slice(0, modelsLine + 1).join("\n");
+  const before = lines.slice(0, overridesLine + 1).join("\n");
   const after = lines.slice(end).join("\n");
-  return before + "\n" + renderOmpModels(models) + (after ? "" : "") + after;
+  return before + "\n" + renderOmpModelOverrides(models) + after;
 }
 
 function jsoncSkip(text, i) {

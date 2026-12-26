@@ -491,6 +491,7 @@ models:
     env:
       - "SPEECH_NO_UPDATE_CHECK=1"
     proxy: http://127.0.0.1:${PORT}
+    unlisted: true   # hidden from /v1/models so omp discovery lists only chat models; still requestable by ID
     checkEndpoint: /health
     ttl: 300
 
@@ -505,6 +506,7 @@ models:
     env:
       - "SPEECH_NO_UPDATE_CHECK=1"
     proxy: http://127.0.0.1:${PORT}
+    unlisted: true   # hidden from /v1/models so omp discovery lists only chat models; still requestable by ID
     checkEndpoint: /health
     ttl: 300
 

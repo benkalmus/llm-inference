@@ -57,7 +57,10 @@ Each chat model entry declares the metadata both clients use:
 
 llama-swap renders these into `GET /v1/models` (`context_length`,
 `architecture.input_modalities`, `capabilities`, `supported_parameters`, `meta`).
-Run the sync script after changing the catalog:
+omp discovers the model list from that endpoint (`discovery: { type: proxy }`
+under `providers.llama-cpp` in `models.yml`), so `id`, `name`, context window,
+and input modalities (including vision) come from llama-swap. Run the sync
+script after changing the catalog:
 
 ```sh
 bun configs/sync-models.js           # rewrite client configs
@@ -66,13 +69,10 @@ bun configs/sync-models.js --check   # exit 1 if they are out of date
 
 It rewrites only the generated blocks:
 
-- `~/repos/omp-config/omp/.omp/agent/models.yml` → `providers.llama-cpp.models`
+- `~/repos/omp-config/omp/.omp/agent/models.yml` → `providers.llama-cpp.modelOverrides` (reasoning, `maxTokens`, thinking levels)
 - `~/repos/opencode-config/opencode/.config/opencode/opencode.json` → `providers.llama-cpp.models`
 
-Both clients read these lists at startup (`omp models llama-cpp`, `opencode models`).
-Model presets in omp `config.yml` and per-model thresholds in the opencode
-magic-context config are still manual. Override paths with `LLAMA_SWAP_YML`,
-`OMP_MODELS_YML`, `OPENCODE_JSON` if needed.
+After editing `llama-swap.yml`, restart `llama-swap.service` and run `omp models refresh` so discovery fetches the new catalog. The two speech models are `unlisted: true` in `llama-swap.yml`, which hides them from `/v1/models` while keeping them requestable by exact ID. Model presets in omp `config.yml` and per-model thresholds in the opencode magic-context config are still manual. Override paths with `LLAMA_SWAP_YML`, `OMP_MODELS_YML`, `OPENCODE_JSON` if needed.
 
 Vision and text variants are separate entries pointing at the same weights (with
 and without `--mmproj` / strata `--vision`), each with its own `capabilities`

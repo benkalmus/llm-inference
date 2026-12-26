@@ -23,6 +23,8 @@ The speech backends are not standalone services. They are children of llama-swap
 - `Qwen3-TTS-12Hz-1.7B-CustomVoice` runs `speech serve qwen3-tts-1.7b:q6_k --language en --voice aiden --instructions "Speak calmly in a warm, mature tone."`.
 - `cohere-transcribe-2.0` runs `speech serve cohere-transcribe-2.0:q6_k --language en`.
 
+Both speech entries are marked `unlisted: true` in `configs/llama-swap.yml`. They do not appear in llama-swap's `GET /v1/models`, so omp's `llama-cpp` discovery lists only chat models; they remain requestable by exact model ID for the clients below.
+
 `speech-tts-proxy.service` owns TTS text cleanup and request normalization. Qwen3-TTS speaks assistant output poorly when it contains code blocks, tables, links, JSON, or markdown markers. llama-swap can route and swap requests, but it does not rewrite payloads. The proxy strips or rewrites that content, maps unsupported voices and formats, sets the backend model, and forwards the normalized request to llama-swap. It also answers `/health` and `/v1/models` locally so discovery calls do not wake the GPU.
 
 `speech-tts-proxy.service` is not an upstream project. `speech-proxy/tts_proxy.py` is a local stdlib Python script written for this stack and maintained in this repository. Its tests are in `speech-proxy/test_tts_proxy.py`.
