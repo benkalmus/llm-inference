@@ -134,11 +134,11 @@ models:
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
 
   # ---------------------------------------------------------------
-  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP main engine) - Balanced + PLE-Q4 + MTP
-  # 358,400 (350K) context with int8 elastic KV and OpenCode cache protection.
+  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP main engine) - Balanced pack + PLE-Q4 + MTP
+  # 317,440 (310K) context with int8 elastic KV and OpenCode cache protection.
   # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-Strata
   # ---------------------------------------------------------------
-  "qwen4-35b-a3b-balanced":
+  "qwen4-unbound-strata":
     cmd: >
       ${strata-py} ${strata-server}
       --engine strata
@@ -146,12 +146,15 @@ models:
       --port ${PORT} --host 127.0.0.1
       --no-api-key
     proxy: http://127.0.0.1:${PORT}
-    name: Qwen4 35B-A3B Unbound v1.1 Balanced (Strata)
+    useModelName: qwen4-35b-a3b-balanced   # Strata's build recognition requires this model_name
+    aliases:
+      - "qwen4-35b-a3b-balanced"
+    name: Qwen4 35B-A3B Unbound v1.1 (Strata, text)
     capabilities:
       in: [text]
       out: [text]
       tools: true
-      context: 358400
+      context: 317440
     metadata:
       max_tokens: 32768
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
