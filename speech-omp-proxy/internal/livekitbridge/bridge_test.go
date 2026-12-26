@@ -76,7 +76,19 @@ func TestTokenHandler(t *testing.T) {
 	}
 }
 
-func TestServeHTTPRequiresChatIDHeader(t *testing.T) {
+func TestResolveChatID(t *testing.T) {
+	if got := resolveChatID("chat-123"); got != "chat-123" {
+		t.Fatalf("resolveChatID(valid) = %q, want chat-123", got)
+	}
+	for _, header := range []string{"", "   "} {
+		got := resolveChatID(header)
+		if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+32 {
+			t.Fatalf("resolveChatID(%q) = %q, want generated voice- ID", header, got)
+		}
+	}
+}
+
+func TestServeHTTPRejectsInvalidChatIDHeader(t *testing.T) {
 	server, err := New(Config{
 		LiveKitURL:  "ws://127.0.0.1:7880",
 		APIKey:      "devkey",
@@ -88,10 +100,11 @@ func TestServeHTTPRequiresChatIDHeader(t *testing.T) {
 	}
 	request := httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
 	request.Header.Set("Authorization", "Bearer bridge-secret")
+	request.Header.Set(chatIDHeader, "chat/with/slash")
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), chatIDHeader) {
-		t.Fatalf("status = %d body = %q, want 400 mentioning %s", recorder.Code, recorder.Body.String(), chatIDHeader)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
 	}
 }
 

@@ -1,7 +1,9 @@
 package livekitbridge
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -73,11 +75,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	chatID := strings.TrimSpace(r.Header.Get(chatIDHeader))
-	if !validNamePattern.MatchString(chatID) {
-		http.Error(w, "missing or invalid X-OpenWebUI-Chat-Id", http.StatusBadRequest)
+	rawChatID := strings.TrimSpace(r.Header.Get(chatIDHeader))
+	if rawChatID != "" && !validNamePattern.MatchString(rawChatID) {
+		http.Error(w, "invalid X-OpenWebUI-Chat-Id", http.StatusBadRequest)
 		return
 	}
+	chatID := resolveChatID(rawChatID)
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -129,6 +132,22 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 		"identity": identity,
 		"token":    token,
 	})
+}
+
+func resolveChatID(header string) string {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return "voice-" + randomHex(16)
+	}
+	return header
+}
+
+func randomHex(n int) string {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(buf)
 }
 
 func requestAuthorized(r *http.Request, expected string) bool {
