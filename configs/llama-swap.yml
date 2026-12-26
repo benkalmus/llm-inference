@@ -515,10 +515,26 @@ models:
 
 matrix:
   vars:
-    t: tess-4.5-strata
+    o: ornith-1.0
+    q: qwen4-unbound-llamacpp
+    qt: qwen4-unbound-llamacpp-text
+    qs: qwen4-unbound-strata
+    i: inkling2mini-llamacpp
+    it: inkling2mini-llamacpp-text
+    t: tess-4.5-llamacpp
+    tt: tess-4.5-llamacpp-text
+    ts: tess-4.5-strata
+    tst: tess-4.5-strata-text
+    mg: muse-glimmer-1.5-strata
+    mgl: muse-glimmer-1.5-llamacpp
+    f: flint-1.1-llamacpp
+    fp: flint-1.1-polystrata
+    i2: inkling2mini-strata
     a: qwen3.5-4b-advisor
     tts: "Qwen3-TTS-12Hz-1.7B-CustomVoice"
     stt: "cohere-transcribe-2.0"
   sets:
-    tess_advisor: "t & a"
+    llms: "o | q | qt | qs | i | it | t | tt | ts | tst | mg | mgl | f | fp | i2"
     speech: "tts & stt"
+    # One large LLM may run with TTS/STT, the 4B advisor, or both.
+    voice: "+llms & a & tts & stt"
