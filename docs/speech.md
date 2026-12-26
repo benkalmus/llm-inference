@@ -1,18 +1,17 @@
 # Speech stack
 
-Local speech for omp, Open WebUI, and Paseo runs on cachyos. opti no longer runs Speaches.
+Local speech for omp and Open WebUI runs on cachyos.
 
 ## Services
 
 | Service | Where | Port | Purpose |
 |---|---|---|---|
-| `speaches` | cachyos Docker | `0.0.0.0:8002` | Optional Kokoro fallback TTS and legacy Whisper Base STT fallback; not managed by llama-swap |
 | `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
 | `speech-tts-proxy.service` | cachyos systemd user | `0.0.0.0:8003` | Local custom TTS cleanup proxy in front of llama-swap |
 | `speech-omp-proxy.service` | cachyos systemd user | `127.0.0.1:8766`, `192.168.100.19:8767` | Go OMP Chat Completions adapter and Realtime voice policy shim |
 | `speech-realtime.service` | cachyos systemd user | `192.168.100.19:8765` | Hugging Face speech-to-speech realtime server for Open WebUI voice |
 
-WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp and Paseo use the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback. The Realtime shim listens on `192.168.100.19:8767` and the HF realtime server listens on `192.168.100.19:8765`, both without their own authentication so the Open WebUI container on opti can reach them. Keep Open WebUI authentication enabled.
+WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable from the LAN as well as Tailscale. The TTS proxy listens on `0.0.0.0:8003` so Open WebUI uses the LAN IP `192.168.100.19` while omp uses the Tailscale IP `100.64.0.1`; it calls llama-swap over loopback. The Realtime shim listens on `192.168.100.19:8767` and the HF realtime server listens on `192.168.100.19:8765`, both without their own authentication so the Open WebUI container on opti can reach them. Keep Open WebUI authentication enabled.
 
 ### Why each service exists
 
@@ -29,9 +28,7 @@ Both speech entries are marked `unlisted: true` in `configs/llama-swap.yml`. The
 
 `speech-tts-proxy.service` is not an upstream project. `speech-proxy/tts_proxy.py` is a local stdlib Python script written for this stack and maintained in this repository. Its tests are in `speech-proxy/test_tts_proxy.py`.
 
-`speaches` is the optional CPU fallback. It runs an OpenAI-compatible server with Kokoro TTS and legacy Whisper Base STT, independent of llama-swap. Clients do not point at it by default. It is not started automatically; start it only when you want the fallback.
-
-Open WebUI still runs on opti in Docker. Its STT calls `192.168.100.19:9900`; its TTS calls `192.168.100.19:8003`. omp and Paseo keep using the Tailscale IP `100.64.0.1` for STT and TTS.
+Open WebUI runs on opti in Docker. Its STT calls `192.168.100.19:9900`; its TTS calls `192.168.100.19:8003`. omp keeps using the Tailscale IP `100.64.0.1` for STT and TTS.
 
 Clients:
 
@@ -39,7 +36,6 @@ Clients:
 |---|---|---|
 | omp dictation | `cachyos-speech-stt`, model `cohere-transcribe-2.0` | `cachyos-qwen-tts`, model `Qwen3-TTS-12Hz-1.7B-CustomVoice`, voice `aiden` |
 | Open WebUI | base URL `http://192.168.100.19:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://192.168.100.19:8003/v1`, voice `aiden` |
-| Paseo | base URL `http://100.64.0.1:9900/v1`, model `cohere-transcribe-2.0` | base URL `http://100.64.0.1:8003/v1`, voice `aiden` |
 
 ## Glossary and stack
 
@@ -59,7 +55,7 @@ Clients:
 
 ## TTS model choice
 
-Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Kokoro stays installed in Speaches as a CPU fallback for speech output; dictation uses Cohere Transcribe 2 on the GPU.
+Qwen3-TTS 1.7B CustomVoice Q6_K is the current quality pick for this card. It runs on the RX 7900 XTX through speech.cpp Vulkan and uses less VRAM than Q8_0 while keeping equivalent or better recognition accuracy in the speech.cpp benchmark. Dictation uses Cohere Transcribe 2 on the GPU.
 
 The speech server uses voice `aiden` with the default instruction:
 
@@ -254,22 +250,17 @@ It only runs in the main interactive omp session, not subagents. Phrases are cac
 ## Operations
 
 ```sh
-docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml ps
 systemctl --user status llama-swap.service speech-tts-proxy.service speech-omp-proxy.service speech-realtime.service
 journalctl --user -u llama-swap.service -u speech-tts-proxy.service -u speech-omp-proxy.service -u speech-realtime.service -f
 ```
 
-To use the Kokoro fallback, start Speaches with `docker compose -f ~/repos/llm-inference/speaches/docker-compose.yml up -d`, stop `speech-tts-proxy.service`, and point omp and Paseo TTS at `http://100.64.0.1:8002/v1` and Open WebUI TTS at `http://192.168.100.19:8002/v1` with model `speaches-ai/Kokoro-82M-v1.0-ONNX` and voice `am_michael`.
-
 Quick checks:
 
 ```sh
-curl http://192.168.100.19:8002/health   # Open WebUI LAN, only when Speaches is started
-curl http://100.64.0.1:8002/health      # omp/Paseo Tailscale, only when Speaches is started
 curl http://192.168.100.19:9900/health  # LAN
 curl http://100.64.0.1:9900/health      # Tailscale
 curl http://192.168.100.19:8003/health  # Open WebUI LAN
-curl http://100.64.0.1:8003/health      # omp/Paseo Tailscale
+curl http://100.64.0.1:8003/health      # omp Tailscale
 curl http://192.168.100.19:8003/v1/models
 curl http://192.168.100.19:9900/running
 curl http://127.0.0.1:8766/health        # OMP adapter, cachyos loopback

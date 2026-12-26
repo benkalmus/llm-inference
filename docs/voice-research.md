@@ -12,7 +12,6 @@ Research report, 2026-12-24. Scope: local STT/TTS on the RX 7900 XTX (`gfx1100`)
 | [omp TTS tool](https://github.com/can1357/oh-my-pi/blob/main/docs/tools/tts.md) | `omp say`, WAV generation, local Phonon 31M voice, OpenAI-compatible `/audio/speech` transport | The local speech server can replace the 68 MB default voice |
 | [omp `/collab`](https://github.com/can1357/oh-my-pi/blob/main/docs/collab.md) | Shares one live session to another omp or a browser web client; full link can prompt and interrupt; AES-256-GCM; `collab.autoStart`, `omp collab list`, `omp collab link` | Persistent phone session without forking |
 | [Tern](https://docs.stencil.so/tern/guides/mobile.html) | Third-party terminal with iPhone/iPad/Android apps attached to the same computer sessions; notifications, Live Activity, approvals | Same-session mobile chat with push; early access waitlist |
-| [Paseo](https://paseo.sh/docs/voice) | Open-source daemon plus native iOS/Android/desktop/web; OMP provider; voice mode; local ONNX or OpenAI-compatible STT/TTS; direct Tailscale/SSH/relay | Closest turnkey ChatGPT-like app with voice |
 | [PinkCollab](https://3xian.github.io/PinkCollab/) | Android app plus self-hosted gateway; persistent sessions across omp exits; model/thinking picker; swipe sessions | Android-only, no voice |
 | [ompctl](https://ompctl.ai/) | `ompd` daemon, phone app and web console, scoped tokens | Early; no push yet |
 | [Sesori](https://sesori.com/blog/oh-my-pi-remote-control/) | Native iOS/Android apps, Bridge over `omp acp`, steer running turns, push, approvals, voice prompts | Separate install and account |
@@ -70,7 +69,7 @@ Caveats: Qwen3-TTS 0.6B sometimes starts with silence and ignores style instruct
 
 | Model | Size | Streaming | Quality / speed | Fit |
 | --- | --- | --- | --- | --- |
-| **NVIDIA Parakeet TDT 0.6B v2/v3** | 0.6B | Chunked, ~50 ms | 6.9 to 7.0% WER, RTFx ~6,000 | Best push-to-talk pick; in omp, Paseo, speech.cpp |
+| **NVIDIA Parakeet TDT 0.6B v2/v3** | 0.6B | Chunked, ~50 ms | 6.9 to 7.0% WER, RTFx ~6,000 | Best push-to-talk pick; in omp and speech.cpp |
 | **Nemotron 3.5 ASR Streaming 0.6B** | 0.6B | Native, 80 ms to 1.12 s chunks | 40 locales; older English model 7.47% WER; AA streaming 5.36% at 418 ms | Best live partials and language coverage; GGUF, NeMo-Speech.cpp, sherpa-onnx, speech.cpp |
 | **Qwen3-ASR 1.7B / 0.6B** | 0.6B, 1.7B | Streaming via vLLM re-feeds audio | 6.15% / 7.07% WER; 30 languages plus 22 Chinese dialects (52 incl. dialects) | Best accuracy and vocabulary prompt; 1.7B slower |
 | **Voxtral Mini 4B Realtime 2602** | 4B | Native, 671 ms final | 4.48% WER on AA streaming, 13 languages | Best accuracy if ~9 GB is free |
@@ -92,7 +91,6 @@ The user has a Headscale server and the phone is a client node, so any listener 
 | --- | --- | --- | --- | --- | --- |
 | **omp `/collab`** | Yes, exact running session | Browser (add to home screen); `omp join` on another terminal | No TTS; full link can prompt and interrupt | Hosted `my.omp.sh` relay by default. Custom relay URL supported; production relay not distributed. `local-relay.ts` stand-in plus static browser client can run locally with `collab.relayUrl` and `collab.webUrl` | No push notifications; one session per room; view-only or full-control links |
 | **Tern mobile** | Yes, same sessions on computer | Native iPhone/iPad (TestFlight) and Android APK | Desktop has mic and `/live`; mobile voice not documented | Own remote service on the computer, UDP 8376 direct or Stencil relay; QR pairing | Early-access waitlist; notifications and Live Activity; approvals on lock screen |
-| **Paseo** | Sessions list; chat attaches to sessions | Native iOS and Android, desktop, web | Voice mode with local ONNX STT/TTS or OpenAI-compatible endpoint; can point at speech.cpp | Direct over Tailscale/Headscale IP, SSH, or E2E relay | Open source, Apache 2.0; OMP provider off by default; voice mode uses a hidden agent session (check behavior) |
 | **PinkCollab** | Persistent sessions across omp exits; starts sessions from phone | Android only | No voice | Self-hosted Gateway; Tailscale Serve/Funnel or own HTTPS proxy | Swipe sessions; model/thinking picker; file upload |
 | **ompctl** | `ompd` daemon owns sessions | Native app and web console | No voice documented | Outbound to `hub.ompctl.ai` | Scoped tokens; no push notifications yet; one operator |
 | **Sesori** | Steers a running OMP turn | Native iOS and Android plus desktop | Voice prompts; hosted features | Local Bridge over `omp acp`; E2E relay and account | Free app; separate install |
@@ -116,8 +114,7 @@ Bind speech servers to `127.0.0.1`. speech.cpp's server has no authentication. R
 
 1. Audition locally: enable omp `stt.enabled` and `speech.enabled` with `speech.mode: yield`; run `omp setup speech`; install speech.cpp and compare `qwen3-tts-1.7b`, `qwen3-tts-0.6b`, `parakeet-tdt-0.6b-v3`, `nemotron-3.5-asr-streaming-0.6b`, `qwen3-asr-1.7b` on own recordings.
 2. Try `/collab` first: run `omp` in a tmux session on the home box, `/collab`, open the link on the phone, add to home screen. Set `collab.autoStart: control` to host every interactive session. This gives the exact same session with prompt and interrupt.
-3. If the ChatGPT-like app with voice matters more, try Paseo with the OMP provider, direct connection over the Headscale tailnet, and speech endpoints pointed at local speech.cpp. Check that voice mode attaches to the session you expect.
-4. Build a custom bridge only if those two miss the voice controls (repeat, stop, spoken progress). Use omp RPC/ACP or `/collab`, speech.cpp, and a push-to-talk PWA.
+3. Build a custom bridge only if those two miss the voice controls (repeat, stop, spoken progress). Use omp RPC/ACP or `/collab`, speech.cpp, and a push-to-talk PWA.
 
 ## Sources
 
@@ -132,7 +129,6 @@ Bind speech servers to `127.0.0.1`. speech.cpp's server has no authentication. R
 - [Best local TTS models, Dec 2026](https://freakyjolly.com/best-local-tts-models/)
 - [omp voice docs](https://github.com/can1357/oh-my-pi/blob/main/site/src/routes/docs/pages/voice.mdx), [omp TTS docs](https://github.com/can1357/oh-my-pi/blob/main/docs/tools/tts.md), [omp collab docs](https://github.com/can1357/oh-my-pi/blob/main/docs/collab.md), [omp Tern docs](https://github.com/can1357/oh-my-pi/blob/main/site/src/routes/docs/pages/tern.mdx)
 - [Tern mobile](https://docs.stencil.so/tern/guides/mobile.html), [Tern remote](https://docs.stencil.so/tern/guide/remote.html)
-- [Paseo voice](https://paseo.sh/docs/voice), [Paseo remote access](https://paseo.sh/docs/server/remote-access), [Paseo providers](https://paseo.sh/docs/providers)
 - [PinkCollab](https://3xian.github.io/PinkCollab/), [ompctl](https://ompctl.ai/), [Sesori OMP remote control](https://sesori.com/blog/oh-my-pi-remote-control/)
 - [Building a voice agent that drives with me](https://amoghshendre.com/blog/building-a-voice-agent-that-drives-with-me)
 - [Local_Voice mobile notes](https://github.com/focusai/Local_Voice/blob/main/docs/mobile.md)

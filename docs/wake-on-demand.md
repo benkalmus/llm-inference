@@ -1,12 +1,12 @@
 # Wake-on-demand research: cachyos endpoints behind OpenWebUI
 
-Status: research only, nothing implemented for the OpenWebUI proxy into `llama-swap`/speech on cachyos. Superseded in part: Open WebUI now uses the LAN IP `192.168.100.19`; omp and Paseo keep using Tailscale `100.64.0.1`; see `docs/speech.md`.
+Status: research only, nothing implemented for the OpenWebUI proxy into `llama-swap`/speech on cachyos. Superseded in part: Open WebUI uses the LAN IP `192.168.100.19`; omp keeps using Tailscale `100.64.0.1`; see `docs/speech.md`.
 
 ## Current facts
 
 - `cachyos` runs `llama-swap` on `0.0.0.0:9900` (llama + Strata models), user unit `llama-swap.service` is `enabled`, `Linger=yes`. It starts on boot without a desktop login.
-- `cachyos` speech backends are children of `llama-swap` on `0.0.0.0:9900`; `speech-tts-proxy.service` listens on `0.0.0.0:8003` and forwards to `127.0.0.1:9900`. Optional Speaches listens on `0.0.0.0:8002` when started.
-- OpenWebUI on opti uses the LAN IP for chat and speech: `http://192.168.100.19:9900/v1` and `http://192.168.100.19:8003/v1`. omp and Paseo keep Tailscale `http://100.64.0.1:9900/v1` and `http://100.64.0.1:8003/v1`. No `speaches` container runs on opti.
+- `cachyos` speech backends are children of `llama-swap` on `0.0.0.0:9900`; `speech-tts-proxy.service` listens on `0.0.0.0:8003` and forwards to `127.0.0.1:9900`.
+- OpenWebUI on opti uses the LAN IP for chat and speech: `http://192.168.100.19:9900/v1` and `http://192.168.100.19:8003/v1`. omp keeps Tailscale `http://100.64.0.1:9900/v1` and `http://100.64.0.1:8003/v1`.
 - The stale `cachyos` `extra_hosts` mapping to `192.168.100.18` was removed. OpenWebUI Ollama and ComfyUI settings also use `192.168.100.19`; `cachyos:9900`, `cachyos.local:9900`, and `cachyos:8188` are no longer used in OpenWebUI settings.
 - `cachyos` WoL: `/sys/class/net/enp42s0/device/power/wakeup` is `enabled`; confirm `sudo ethtool enp42s0` reports `Wake-on: g`.
 - `opti` has `wol-http` active on `*:8000` (systemd user unit); `GET http://127.0.0.1:8000/wake/cachyos` sends the magic packet (config has `cachyos`). `wol.benkalmus.com` and `wake.benkalmus.com` point at opti.
@@ -32,7 +32,7 @@ Options considered:
 - **B. Small Go HTTP proxy on opti (recommended):** distinguish discovery GETs from completion requests, serve cached model list, wake with single-flight, clear timeout/503 behavior.
 - **C. OpenWebUI filter/pipe:** only covers requests routed through the function; native connections still fail. Not recommended.
 
-Open questions: option A vs B; whether speech (`100.64.0.1:8002/8003`) should be moved behind the same proxy/wake gate or stay independent; first-request latency vs OpenWebUI client timeout.
+Open questions: option A vs B; whether speech (`100.64.0.1:8003`) should be moved behind the same proxy/wake gate or stay independent; first-request latency vs OpenWebUI client timeout.
 
 ## Existing external wake path for opti: pi-gate
 
