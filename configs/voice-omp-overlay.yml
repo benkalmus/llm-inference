@@ -1,4 +1,5 @@
-# Voice proxy overlay: keep interactive OMP advisor and autoResume, but disable both for voice sessions.
+# Voice proxy overlay: keep interactive OMP settings, but use the fast cloud preset and disable advisor/autoResume for voice.
+modelPreset: deepseek
 advisor:
   enabled: false
 autoResume: false
