@@ -76,15 +76,71 @@ func TestTokenHandler(t *testing.T) {
 	}
 }
 
-func TestResolveChatID(t *testing.T) {
-	if got := resolveChatID("chat-123"); got != "chat-123" {
-		t.Fatalf("resolveChatID(valid) = %q, want chat-123", got)
+func assertEqual(t *testing.T, want, got string) {
+	t.Helper()
+	if want != got {
+		t.Fatalf("got %q, want %q", got, want)
 	}
-	for _, header := range []string{"", "   "} {
-		got := resolveChatID(header)
-		if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+32 {
-			t.Fatalf("resolveChatID(%q) = %q, want generated voice- ID", header, got)
-		}
+}
+
+func TestResolveChatID(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+		check   func(t *testing.T, got string)
+	}{
+		{
+			name:    "prefers-chat-id-header",
+			headers: map[string]string{chatIDHeader: "chat-123", userIDHeader: "user-9"},
+			check:   func(t *testing.T, got string) { assertEqual(t, "chat-123", got) },
+		},
+		{
+			name:    "falls-back-to-user-id-header",
+			headers: map[string]string{userIDHeader: "user-9"},
+			check:   func(t *testing.T, got string) { assertEqual(t, "voice-user-user-9", got) },
+		},
+		{
+			name:    "sanitizes-user-id-header",
+			headers: map[string]string{userIDHeader: "user id@x"},
+			check:   func(t *testing.T, got string) { assertEqual(t, "voice-user-user-id-x", got) },
+		},
+		{
+			name:    "derives-stable-id-from-token",
+			headers: map[string]string{"Authorization": "Bearer bridge-secret"},
+			check: func(t *testing.T, got string) {
+				if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+16 {
+					t.Fatalf("resolveChatID = %q, want voice- plus 16 hex chars", got)
+				}
+			},
+		},
+		{
+			name:    "same-token-yields-same-room",
+			headers: map[string]string{"Authorization": "Bearer bridge-secret"},
+			check: func(t *testing.T, got string) {
+				req := httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
+				req.Header.Set("Authorization", "Bearer bridge-secret")
+				assertEqual(t, got, resolveChatID(req))
+			},
+		},
+		{
+			name:    "empty-headers-yield-ephemeral-id",
+			headers: nil,
+			check: func(t *testing.T, got string) {
+				if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+32 {
+					t.Fatalf("resolveChatID = %q, want voice- plus 32 hex chars", got)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
+			for key, value := range tt.headers {
+				req.Header.Set(key, value)
+			}
+			tt.check(t, resolveChatID(req))
+		})
 	}
 }
 

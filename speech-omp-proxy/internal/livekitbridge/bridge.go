@@ -2,6 +2,7 @@ package livekitbridge
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -15,7 +16,10 @@ import (
 	"github.com/livekit/protocol/auth"
 )
 
-const chatIDHeader = "X-OpenWebUI-Chat-Id"
+const (
+	chatIDHeader = "X-OpenWebUI-Chat-Id"
+	userIDHeader = "X-OpenWebUI-User-Id"
+)
 
 // Config contains the LiveKit server connection settings for the bridge.
 type Config struct {
@@ -80,7 +84,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid X-OpenWebUI-Chat-Id", http.StatusBadRequest)
 		return
 	}
-	chatID := resolveChatID(rawChatID)
+	chatID := resolveChatID(r)
 	client, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -134,12 +138,43 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func resolveChatID(header string) string {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return "voice-" + randomHex(16)
+// resolveChatID returns the room name for a bridge connection. It prefers the
+// Open WebUI chat id header, then a stable per-user id derived from the user
+// info header or the bearer token, and only falls back to an ephemeral id when
+// no stable identity is available.
+func resolveChatID(r *http.Request) string {
+	if header := strings.TrimSpace(r.Header.Get(chatIDHeader)); header != "" {
+		return header
 	}
-	return header
+	if userID := strings.TrimSpace(r.Header.Get(userIDHeader)); userID != "" {
+		if name := sanitizeRoomName(userID); name != "" {
+			return "voice-user-" + name
+		}
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		sum := sha256.Sum256([]byte(auth))
+		return "voice-" + hex.EncodeToString(sum[:8])
+	}
+	return "voice-" + randomHex(16)
+}
+
+// sanitizeRoomName maps userID into the LiveKit room-name alphabet and caps it
+// at the room-name limit, returning empty when nothing survives.
+func sanitizeRoomName(userID string) string {
+	const maxLen = 128 - len("voice-user-")
+	var b strings.Builder
+	for _, r := range userID {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+		if b.Len() >= maxLen {
+			break
+		}
+	}
+	return b.String()
 }
 
 func randomHex(n int) string {
