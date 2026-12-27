@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -126,10 +127,10 @@ class WorkerClient:
 
     async def search_voice(self, query: str, chat_id: str = "", limit: int = 10) -> list[dict[str, Any]]:
         """Search spoken turns across chats (or one chat) for a query."""
-        params = f"q={query}&limit={limit}"
+        params = {"q": query, "limit": limit}
         if chat_id:
-            params += f"&chat_id={chat_id}"
-        status, body = await self._request_json("GET", f"/v1/voice/search?{params}")
+            params["chat_id"] = chat_id
+        status, body = await self._request_json("GET", f"/v1/voice/search?{urlencode(params)}")
         if status != 200 or not isinstance(body, dict):
             raise WorkerError(f"voice search failed ({status}): {body}")
         turns = body.get("turns")

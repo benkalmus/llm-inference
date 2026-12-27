@@ -22,8 +22,9 @@ WORKER_URL = "http://127.0.0.1:8770"
 
 
 async def wait_for_store_turns(room: str, timeout: float = 20.0) -> list[dict]:
-    """Poll the worker voice store until it holds both a user and an assistant
-    turn for the room, proving the store mirrors the live chat."""
+    """Poll the worker voice store until it holds the spoken turns for the room,
+    proving the store mirrors the live chat. The fake-speech transcripts are
+    deterministic, so require the actual user text, not just the roles."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -35,12 +36,18 @@ async def wait_for_store_turns(room: str, timeout: float = 20.0) -> list[dict]:
                         body = await response.json()
                         turns = body.get("turns", [])
                         roles = {t.get("role") for t in turns}
-                        if "user" in roles and "assistant" in roles:
+                        user_text = " ".join(t.get("text", "") for t in turns if t.get("role") == "user")
+                        if (
+                            "user" in roles
+                            and "assistant" in roles
+                            and "two plus two" in user_text.lower()
+                            and "zebra" in user_text.lower()
+                        ):
                             return turns
         except Exception:
             pass
         await asyncio.sleep(0.2)
-    raise TimeoutError(f"voice store never held user+assistant turns for room {room}")
+    raise TimeoutError(f"voice store never held the spoken turns for room {room}")
 
 
 def read_wav_pcm_24k(path: Path) -> bytes:

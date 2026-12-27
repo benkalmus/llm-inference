@@ -138,22 +138,6 @@ class VoiceAgent(Agent):
         return "The background task could not accept steering right now."
 
     @function_tool()
-    async def omp_history(self, ctx: RunContext, limit: int = 5) -> str:
-        """Recall the recent spoken turns of this conversation from the voice store.
-
-        Args:
-            limit: How many recent turns to recall (default 5).
-        """
-        try:
-            turns = await self.worker.voice_turns(self.chat_id, limit)
-        except WorkerError:
-            return "I could not reach the conversation history just now."
-        if not turns:
-            return "There is no earlier history for this conversation."
-        lines = [f"{t.get('role', '?')}: {t.get('text', '')}" for t in turns if t.get("text")]
-        return "Recent history: " + "; ".join(lines)
-
-    @function_tool()
     async def omp_status(self, ctx: RunContext) -> str:
         """Check the state and latest result of the background OMP task for this conversation.
 
