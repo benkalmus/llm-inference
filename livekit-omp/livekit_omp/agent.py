@@ -419,17 +419,17 @@ class OverlapRouter:
 
     async def _flush_asides(self, text: str) -> None:
         # The framework commits the aside and skips its reply; answer once the
-        # session is idle and the aside is still the most recent user message.
-        # An assistant item committed after the user item (the turn that
-        # finished while the user was speaking) must not block the answer, so
-        # compare against the last user item rather than the absolute last item.
+        # session is idle. Coalesce all pending asides into one reply so STT
+        # splits of the same clip do not produce duplicate answers.
         await self._session.wait_for_idle()
-        if text in self._pending_asides:
-            self._pending_asides.remove(text)
+        if not self._pending_asides:
+            return
+        # Take all pending asides and clear the queue.
+        self._pending_asides.clear()
+        # Find the most recent user item and generate one reply for the combined message.
         for candidate in reversed(self._agent.chat_ctx.items):
             if getattr(candidate, "role", "") == "user":
-                if (getattr(candidate, "text_content", None) or "").strip() == text:
-                    await self._session.generate_reply()
+                await self._session.generate_reply()
                 break
 
 
@@ -530,15 +530,15 @@ def build_session(settings: Settings) -> tuple[AgentSession, ContextTTS]:
         stt=stt,
         llm=llm,
         tts=tts,
-        # Brave noise threshold: 0.75 activation keeps background noise and
+        # Brave noise threshold: 0.80 activation keeps background noise and
         # single-word blips from registering as speech. Hysteresis is explicit
-        # (0.60 deactivation) so a voice that starts above 0.75 does not drop
+        # (0.65 deactivation) so a voice that starts above 0.80 does not drop
         # out on the first quiet frame. min_speech_duration stays at the 0.05
         # default so short backchannels ("yes", "uh-huh") still register.
         vad=silero.VAD.load(
             min_silence_duration=0.4,
-            activation_threshold=0.75,
-            deactivation_threshold=0.60,
+            activation_threshold=0.80,
+            deactivation_threshold=0.65,
         ),
         tool_handling=ASYNC_TOOL_HANDLING,
         aec_warmup_duration=1.0,
@@ -753,6 +753,10 @@ def main() -> None:
             ws_url=settings.livekit_url,
             api_key=settings.livekit_api_key,
             api_secret=settings.livekit_api_secret,
+            # Inference is remote HTTP (llama-swap), so the worker's local CPU
+            # load does not reflect its actual capacity. Raise the threshold so
+            # the worker does not flap available/unavailable on a busy desktop.
+            load_threshold=0.95,
         )
     )
 

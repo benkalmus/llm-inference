@@ -138,80 +138,37 @@ class BridgeClient:
             start,
         )
 
-    async def wait_response(self, start: int, expected: str | tuple[str, ...], timeout: float) -> dict:
-        expected_terms = (expected,) if isinstance(expected, str) else expected
-        deadline = time.monotonic() + timeout
-        states: dict[str, dict] = {}
-        scan = start
-        while time.monotonic() < deadline:
-            while scan < len(self.events):
-                event = self.events[scan]
-                scan += 1
-                kind = event.get("type")
-                response_id = event.get("response_id", "")
-                if kind == "response.created":
-                    response_id = event["response"]["id"]
-                    states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None}
-                elif kind == "response.output_audio.delta":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                    state["audio_bytes"] += len(base64.b64decode(event["delta"], validate=True))
-                    if state["first_audio_t"] is None:
-                        state["first_audio_t"] = event.get("_t")
-                elif kind == "response.output_audio_transcript.delta":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                    state["transcript"] += event.get("delta", "")
-                elif kind == "response.output_audio_transcript.done":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                    state["transcript"] = event.get("transcript", state["transcript"])
-                elif kind == "response.done":
-                    response_id = event["response"]["id"]
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                    state["done_status"] = event["response"].get("status", "")
-            for response_id, state in states.items():
-                transcript = state["transcript"].lower()
-                if (
-                    any(term.lower() in transcript for term in expected_terms)
-                    and state["audio_bytes"] > 0
-                    and state["done_status"]
-                ):
-                    return {
-                        "response_id": response_id,
-                        "transcript": state["transcript"],
-                        "audio_bytes": state["audio_bytes"],
-                        "done_status": state["done_status"],
-                        "_t": state["first_audio_t"],
-                    }
-            await asyncio.sleep(0.05)
-        raise TimeoutError(f"response timeout for {expected!r}: states={states}")
+    @staticmethod
+    def _apply_response_event(states: dict[str, dict], event: dict) -> None:
+        kind = event.get("type")
+        response_id = event.get("response_id", "")
+        if kind == "response.created":
+            response_id = event["response"]["id"]
+            states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None}
+        elif kind == "response.output_audio.delta":
+            state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+            state["audio_bytes"] += len(base64.b64decode(event["delta"], validate=True))
+            if state["first_audio_t"] is None:
+                state["first_audio_t"] = event.get("_t")
+        elif kind == "response.output_audio_transcript.delta":
+            state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+            state["transcript"] += event.get("delta", "")
+        elif kind == "response.output_audio_transcript.done":
+            state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+            state["transcript"] = event.get("transcript", state["transcript"])
+        elif kind == "response.done":
+            response_id = event["response"]["id"]
+            state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+            state["done_status"] = event["response"].get("status", "")
 
-    async def collect_responses(self, start: int, expected: str | tuple[str, ...]) -> list[dict]:
-        """Collect all completed responses matching the expected terms from the
-        event stream, not just the first. Used to catch duplicate replies when
-        STT splits one clip into multiple user items."""
-        expected_terms = (expected,) if isinstance(expected, str) else expected
+    @staticmethod
+    def _collect_states(events: list[dict]) -> dict[str, dict]:
         states: dict[str, dict] = {}
-        scan = start
-        for event in self.events[scan:]:
-            kind = event.get("type")
-            response_id = event.get("response_id", "")
-            if kind == "response.created":
-                response_id = event["response"]["id"]
-                states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None}
-            elif kind == "response.output_audio.delta":
-                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                state["audio_bytes"] += len(base64.b64decode(event["delta"], validate=True))
-                if state["first_audio_t"] is None:
-                    state["first_audio_t"] = event.get("_t")
-            elif kind == "response.output_audio_transcript.delta":
-                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                state["transcript"] += event.get("delta", "")
-            elif kind == "response.output_audio_transcript.done":
-                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                state["transcript"] = event.get("transcript", state["transcript"])
-            elif kind == "response.done":
-                response_id = event["response"]["id"]
-                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
-                state["done_status"] = event["response"].get("status", "")
+        for event in events:
+            BridgeClient._apply_response_event(states, event)
+        return states
+
+    def _matching_responses(self, states: dict[str, dict], expected_terms: tuple[str, ...]) -> list[dict]:
         results = []
         for response_id, state in states.items():
             transcript = state["transcript"].lower()
@@ -228,6 +185,29 @@ class BridgeClient:
                     "_t": state["first_audio_t"],
                 })
         return results
+
+    async def wait_response(self, start: int, expected: str | tuple[str, ...], timeout: float) -> dict:
+        expected_terms = (expected,) if isinstance(expected, str) else expected
+        deadline = time.monotonic() + timeout
+        states: dict[str, dict] = {}
+        scan = start
+        while time.monotonic() < deadline:
+            while scan < len(self.events):
+                self._apply_response_event(states, self.events[scan])
+                scan += 1
+            matches = self._matching_responses(states, expected_terms)
+            if matches:
+                return matches[0]
+            await asyncio.sleep(0.05)
+        raise TimeoutError(f"response timeout for {expected!r}: states={states}")
+
+    async def collect_responses(self, start: int, expected: str | tuple[str, ...]) -> list[dict]:
+        """Collect all completed responses matching the expected terms from the
+        event stream, not just the first. Used to catch duplicate replies when
+        STT splits one clip into multiple user items."""
+        expected_terms = (expected,) if isinstance(expected, str) else expected
+        states = self._collect_states(self.events[start:])
+        return self._matching_responses(states, expected_terms)
 
 
 async def run_bridge_scenario(clips_dir: Path, log_dir: Path, fake_speech: bool) -> dict:
