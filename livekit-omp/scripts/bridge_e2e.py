@@ -35,11 +35,12 @@ async def wait_for_store_turns(room: str, timeout: float = 20.0) -> list[dict]:
                     turns = body.get("turns", [])
                     roles = {t.get("role") for t in turns}
                     user_text = " ".join(t.get("text", "") for t in turns if t.get("role") == "user")
+                    lowered = user_text.lower()
                     if (
                         "user" in roles
                         and "assistant" in roles
-                        and "two plus two" in user_text.lower()
-                        and "zebra" in user_text.lower()
+                        and ("two plus two" in lowered or "2 plus 2" in lowered)
+                        and "zebra" in lowered
                     ):
                         return turns
         except Exception:
