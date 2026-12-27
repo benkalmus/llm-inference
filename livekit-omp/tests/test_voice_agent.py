@@ -21,6 +21,13 @@ class FakeChatCtx:
         self.items = items
 
 
+class FakeToolItem:
+    """A function call or output: no role attribute, like the real ChatContext items."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+
+
 class FakeContext:
     def __init__(self) -> None:
         self.updates: list[str] = []
@@ -104,6 +111,24 @@ class TestTrimChatCtx(unittest.TestCase):
         self.assertEqual(ctx.items[0].role, "system")
         self.assertEqual(len(ctx.items), 4)
         self.assertEqual([i.text_content for i in ctx.items[1:]], ["5", "6", "7"])
+
+    def test_cut_advances_past_orphaned_tool_items(self):
+        # The naive cut would land on the function call, orphaning it from its
+        # output; the trim must advance to the next real turn instead.
+        items = [
+            FakeItem("user", "u0"),
+            FakeItem("assistant", "a0"),
+            FakeItem("user", "u1"),
+            FakeToolItem("call"),
+            FakeToolItem("output"),
+            FakeItem("assistant", "a1"),
+        ]
+        ctx = FakeChatCtx(items)
+        dropped = trim_chat_ctx(ctx, 3)
+        self.assertEqual(dropped, 5)
+        self.assertEqual(len(ctx.items), 1)
+        self.assertEqual(ctx.items[0].role, "assistant")
+        self.assertEqual(ctx.items[0].text_content, "a1")
 
 
 class FakeTTS:

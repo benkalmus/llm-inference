@@ -73,12 +73,22 @@ def is_stop_command(text: str) -> bool:
     return False
 
 
+def _is_turn_start(item) -> bool:
+    """Whether an item begins a conversational turn rather than a tool artifact.
+
+    ChatMessage carries a role; FunctionCall and FunctionCallOutput do not, so a
+    missing role means the item is a tool artifact that must not open the window.
+    """
+    return getattr(item, "role", None) in ("user", "assistant")
+
+
 def trim_chat_ctx(chat_ctx, max_items: int) -> int:
     """Drop the oldest conversation items so the prompt stays under max_items.
 
     Leading system items are preserved. The voice store remains the durable
-    record, so trimming only bounds the LLM prompt, never the history. Returns
-    the number of items dropped.
+    record, so trimming only bounds the LLM prompt, never the history. The cut
+    never lands between a function call and its output, so no orphan tool item
+    reaches the next LLM turn. Returns the number of items dropped.
     """
     items = chat_ctx.items
     if len(items) <= max_items:
@@ -90,6 +100,10 @@ def trim_chat_ctx(chat_ctx, max_items: int) -> int:
     if len(conversation) <= max_items:
         return 0
     drop = len(conversation) - max_items
+    while drop < len(conversation) and not _is_turn_start(conversation[drop]):
+        drop += 1
+    if drop >= len(conversation):
+        return 0
     chat_ctx.items = items[:start] + conversation[drop:]
     return drop
 

@@ -112,6 +112,7 @@ func (s *SessionStore) Bind(chatID, sessionID string) error {
 
 // New mints a fresh OMP session UUID for chatID, replacing any existing mapping,
 // and returns the new session id. The next task for the chat relaunches OMP on it.
+// A failed write restores the prior mapping so memory never diverges from disk.
 func (s *SessionStore) New(chatID string) (string, error) {
 	chatID = strings.TrimSpace(chatID)
 	if chatID == "" {
@@ -123,14 +124,21 @@ func (s *SessionStore) New(chatID string) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prior, hadPrior := s.sessions[chatID]
 	s.sessions[chatID] = id
 	if err := s.saveLocked(); err != nil {
+		if hadPrior {
+			s.sessions[chatID] = prior
+		} else {
+			delete(s.sessions, chatID)
+		}
 		return "", err
 	}
 	return id, nil
 }
 
 // Switch points chatID at an existing or new OMP session id, replacing the mapping.
+// A failed write restores the prior mapping so memory never diverges from disk.
 func (s *SessionStore) Switch(chatID, sessionID string) error {
 	chatID = strings.TrimSpace(chatID)
 	sessionID = strings.TrimSpace(sessionID)
@@ -142,12 +150,22 @@ func (s *SessionStore) Switch(chatID, sessionID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prior, hadPrior := s.sessions[chatID]
 	s.sessions[chatID] = sessionID
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		if hadPrior {
+			s.sessions[chatID] = prior
+		} else {
+			delete(s.sessions, chatID)
+		}
+		return err
+	}
+	return nil
 }
 
 // Swap exchanges the session mappings of two chats so each resumes the other's
-// transcript. Both chats must already be mapped.
+// transcript. Both chats must already be mapped. A failed write restores both
+// prior mappings so memory never diverges from disk.
 func (s *SessionStore) Swap(chatIDA, chatIDB string) error {
 	chatIDA = strings.TrimSpace(chatIDA)
 	chatIDB = strings.TrimSpace(chatIDB)
@@ -166,7 +184,12 @@ func (s *SessionStore) Swap(chatIDA, chatIDB string) error {
 	}
 	s.sessions[chatIDA] = b
 	s.sessions[chatIDB] = a
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.sessions[chatIDA] = a
+		s.sessions[chatIDB] = b
+		return err
+	}
+	return nil
 }
 
 func (s *SessionStore) saveLocked() error {
