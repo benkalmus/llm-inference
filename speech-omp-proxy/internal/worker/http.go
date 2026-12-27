@@ -140,8 +140,34 @@ type voiceTurnRequest struct {
 	Text   string `json:"text"`
 }
 
+func (s *Service) handleVoiceTurnsPost(w http.ResponseWriter, r *http.Request) {
+	var req voiceTurnRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.voice.Append(req.ChatID, req.Role, req.Text); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "ok"})
+}
+
+func (s *Service) handleVoiceTurnsDelete(w http.ResponseWriter, r *http.Request) {
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeError(w, http.StatusBadRequest, "chat_id is required")
+		return
+	}
+	if err := s.voice.Clear(chatID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "chat_id": chatID})
+}
+
 // handleVoiceTurns serves the voice chat store: POST appends a spoken turn,
-// GET returns the most recent turns for a chat.
+// GET returns the most recent turns for a chat, DELETE clears all turns for a chat.
 func (s *Service) handleVoiceTurns(w http.ResponseWriter, r *http.Request) {
 	if s.voice == nil {
 		writeError(w, http.StatusServiceUnavailable, "voice store disabled")
@@ -149,16 +175,7 @@ func (s *Service) handleVoiceTurns(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPost:
-		var req voiceTurnRequest
-		if err := decodeJSON(r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := s.voice.Append(req.ChatID, req.Role, req.Text); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ok"})
+		s.handleVoiceTurnsPost(w, r)
 	case http.MethodGet:
 		chatID := r.URL.Query().Get("chat_id")
 		limit := 10
@@ -176,6 +193,8 @@ func (s *Service) handleVoiceTurns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"chat_id": chatID, "turns": turns})
+	case http.MethodDelete:
+		s.handleVoiceTurnsDelete(w, r)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}

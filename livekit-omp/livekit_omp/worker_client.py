@@ -132,6 +132,14 @@ class WorkerClient:
         turns = body.get("turns")
         return turns if isinstance(turns, list) else []
 
+    async def clear_voice_turns(self, chat_id: str) -> None:
+        """Delete all spoken turns for a chat."""
+        status, body = await self._request_json(
+            "DELETE", f"/v1/voice/turns?chat_id={chat_id}"
+        )
+        if status != 200:
+            raise WorkerError(f"clear voice turns failed ({status}): {body}")
+
     async def sessions(self) -> dict[str, str]:
         """Return the chat-to-OMP-session mapping known to the worker."""
         status, body = await self._request_json("GET", "/v1/sessions")

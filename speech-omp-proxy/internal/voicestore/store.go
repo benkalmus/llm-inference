@@ -153,5 +153,17 @@ func (s *Store) Search(query, chatID string, limit int) ([]SearchTurn, error) {
 	return turns, nil
 }
 
+// Clear deletes all turns for chatID.
+func (s *Store) Clear(chatID string) error {
+	if chatID == "" {
+		return nil
+	}
+	_, err := s.db.Exec("DELETE FROM voice_turns WHERE chat_id = ?", chatID)
+	if err != nil {
+		return fmt.Errorf("voicestore: clear: %w", err)
+	}
+	return nil
+}
+
 // Close releases the database handle.
 func (s *Store) Close() error { return s.db.Close() }

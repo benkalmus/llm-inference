@@ -649,6 +649,12 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     ctx.add_shutdown_callback(flush_appends)
     ctx.add_shutdown_callback(worker.close)
 
+    # Clear the voice store for this chat so a new OpenWebUI chat does not
+    # inherit turns from an older chat that shared the same room name.
+    try:
+        await worker.clear_voice_turns(chat_id)
+    except WorkerError:
+        logger.warning("voice clear failed chat_id=%s", chat_id, exc_info=True)
     seeded = ChatContext.empty()
     try:
         for turn in await worker.voice_turns(chat_id):
