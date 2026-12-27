@@ -33,7 +33,7 @@ class Settings:
             worker_url=os.getenv("OMP_WORKER_URL", "http://127.0.0.1:8770"),
             llm_base_url=os.getenv("OMP_VOICE_LLM_BASE_URL", "https://openrouter.ai/api/v1"),
             llm_api_key=os.getenv("OPENROUTER_API_KEY", ""),
-            llm_model=os.getenv("OMP_VOICE_LLM_MODEL", "openai/gpt-oss-20b"),
+            llm_model=os.getenv("OMP_VOICE_LLM_MODEL", "anthropic/claude-haiku-5.5"),
             stt_base_url=os.getenv("OMP_VOICE_STT_BASE_URL", "http://127.0.0.1:9900/v1"),
             stt_api_key=os.getenv("OMP_VOICE_STT_API_KEY", "local"),
             stt_model=os.getenv("OMP_VOICE_STT_MODEL", "cohere-transcribe-2.0"),
