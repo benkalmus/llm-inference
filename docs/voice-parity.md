@@ -102,12 +102,16 @@ turn taking and already handles echo, backchannels, and stop words.
 
 ## Remaining parity TODOs
 
+Tracked in TODO.md under "ChatGPT realtime voice parity gaps".
+
 - STT emotion/paralinguistics (gap 2): needs an audio-capable model.
 - True full-duplex speech-to-speech (replaces the cascade brain): deferred, see
   TODO.md "Audio-native and sound understanding".
 - Visual context (ChatGPT voice-with-video): no camera path in the stack yet.
 - Progressive audio streaming from the LLM: the conversational LLM is text-only via
   OpenRouter; TTS synthesizes per sentence.
+- Latency tuning to plateau: the harness measures send-to-first-audio; the fake-speech
+  baseline is median ~1.3s, dominated by the OpenRouter LLM round trip.
 
 ## Implementation log
 
@@ -117,3 +121,4 @@ turn taking and already handles echo, backchannels, and stop words.
 - 2026-12-27: rolling-window chat context trim under a configurable item bound (gap 4) landed.
 - 2026-12-27: on-the-fly voice switching with persistence (gap 5) landed; self-reconfiguration
   runs through the existing omp_task tool, which can edit the agent's own config.
+- 2026-12-27: latency_e2e.py harness landed; fake-speech baseline median ~1.3s, p95 ~1.7s.

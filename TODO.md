@@ -37,10 +37,19 @@
   - Constraints: no extra GPU resident time while speech models are idle; keep it optional per client.
 
 ## Voice session control and tool usage
-- [ ] Add a new-session option, session switching, and tool usage to the voice stack (`speech-omp-proxy` adapter/worker and the `livekit-omp` voice agent).
-  - New session: let the voice user start a fresh OMP session on request (spoken phrase or Open WebUI command) instead of always resuming the mapped session UUID; mint and persist a new UUID in `sessions.json` and relaunch OMP with `--session-id`.
-  - Session switching: list saved OMP sessions and switch the active voice conversation to another session (`switch_session`/`--resume`), updating the chat-id mapping so the next turn continues the chosen transcript.
-  - Tool usage: let voice turns actually drive OMP tools (`omp_task` for prior context, shell/file tools) and surface short spoken progress or result summaries without leaking tool output into the chat transcript.
+- [x] Add a new-session option, session switching, and tool usage to the voice stack (`speech-omp-proxy` adapter/worker and the `livekit-omp` voice agent).
+  - New session: done. `SessionStore.New` mints a UUID and rebinds the chat; worker `POST /v1/sessions/new`; agent tool `omp_new_session`. The next task relaunches OMP on the fresh session.
+  - Session switching: done. `SessionStore.Switch` points the chat at another saved session; worker `POST /v1/sessions/switch`; agent tool `omp_switch_session`. `SessionStore.Swap` plus `POST /v1/sessions/swap` and `omp_swap_session` exchange two chats for multitasking.
+  - Tool usage: done. Voice turns drive `omp_task` and the read tools; short spoken progress and result summaries are announced without leaking tool output into the transcript.
+  - On-the-fly voice switching: done. `omp_set_voice` updates the live TTS voice and persists it to a state file read on startup. Self-reconfiguration runs through `omp_task`.
+  - Context bound: done. `trim_chat_ctx` keeps the LLM prompt under a configurable item count; the voice store stays the durable record.
+
+## ChatGPT realtime voice parity gaps
+- [ ] STT emotion and paralinguistics. cohere-transcribe-2.0 emits text only, so tone, hesitation, and emphasis in the user's voice are invisible. Needs an audio-capable STT that tags emotion; see "Audio-native and sound understanding" above.
+- [ ] True full-duplex speech-to-speech. The cascade (STT → LLM → TTS) approximates turn taking with the overlap router; a native speech-to-speech model would replace the brain but cannot drive OMP tools today. Deferred with the audio-native item.
+- [ ] Visual context. ChatGPT voice-with-video sees the camera and screen; the stack has no camera path. Would need a video track and a vision-capable model in the room.
+- [ ] Progressive LLM audio streaming. The conversational LLM is text-only via OpenRouter, so TTS synthesizes per sentence rather than streaming audio from the model. A realtime audio LLM endpoint would close this.
+- [ ] Latency tuning to plateau. `livekit-omp/scripts/latency_e2e.py` measures send-to-first-audio per iteration. Fake-speech baseline is median ~1.3s, dominated by the OpenRouter LLM round trip; the plateau is that network call. Further reduction needs a faster or local LLM, prompt trimming, or warmer connections.
 
 ---
 
