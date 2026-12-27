@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 
 from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command, trim_chat_ctx
 from livekit_omp.echo_guard import EchoGuard
-from livekit_omp.worker_client import WorkerError
+from livekit_omp.worker_client import WorkerClient, WorkerError
 
 
 class FakeItem:
@@ -466,6 +467,22 @@ class EchoGuardTests(unittest.TestCase):
     def test_empty_reference_passes_through(self) -> None:
         guard = EchoGuard(is_stop_command)
         self.assertEqual(guard.classify("hello there"), ("clean", ""))
+
+
+class WorkerClientConnectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_connection_error_is_wrapped_as_worker_error(self) -> None:
+        # A worker blip (connection refused) must surface as WorkerError, not a
+        # raw aiohttp ClientConnectorError, so callers guarding on WorkerError
+        # (the entrypoint seed, omp_status) survive instead of crashing the job.
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        client = WorkerClient(f"http://127.0.0.1:{port}")
+        try:
+            with self.assertRaises(WorkerError):
+                await client.voice_turns("chat-1")
+        finally:
+            await client.close()
 
 
 if __name__ == "__main__":

@@ -47,13 +47,18 @@ class WorkerClient:
         payload: dict[str, Any] | None = None,
     ) -> tuple[int, Any]:
         session = self._get_session()
-        async with session.request(method, f"{self._base_url}{path}", json=payload) as response:
-            text = await response.text()
-            try:
-                body = await response.json(content_type=None)
-            except Exception:
-                body = text
-            return response.status, body
+        try:
+            async with session.request(method, f"{self._base_url}{path}", json=payload) as response:
+                text = await response.text()
+                try:
+                    body = await response.json(content_type=None)
+                except Exception:
+                    body = text
+                return response.status, body
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            # A worker blip must not crash the voice job: callers guard on
+            # WorkerError, so surface connection failures through it.
+            raise WorkerError(f"worker unreachable: {exc}") from exc
 
     async def create_task(self, chat_id: str, prompt: str) -> str:
         status, body = await self._request_json(
