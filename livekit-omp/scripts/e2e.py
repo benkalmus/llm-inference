@@ -307,6 +307,14 @@ class Harness:
                     pass
 
 
+def turn_latency(client, send_done: float) -> float | None:
+    """Seconds from send completion to the first agent audio, or None when the
+    first sound predates the send (residual from the previous turn)."""
+    if client.first_sound_at is None or client.first_sound_at <= send_done:
+        return None
+    return round(client.first_sound_at - send_done, 3)
+
+
 async def run_scenario(
     clips_dir: Path,
     log_dir: Path,
@@ -344,8 +352,7 @@ async def run_scenario(
         await client.send_wav(clips_dir / "hello.wav")
         send_done = time.monotonic()
         hello_audio = await client.wait_for_audio(timeout=30)
-        first_sound = client.first_sound_at
-        result["hello_latency_s"] = round(max(0.0, first_sound - send_done), 2) if first_sound else None
+        result["hello_latency_s"] = turn_latency(client, send_done)
         result["hello_answer"] = await wait_for_assistant(
             harness.agent_log, assistant_start, r"\b(4|four)\b", 30
         )
@@ -354,14 +361,18 @@ async def run_scenario(
         assistant_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "task.wav")
+        task_send_done = time.monotonic()
         ack_audio = await client.wait_for_audio(timeout=20)
+        result["task_ack_latency_s"] = turn_latency(client, task_send_done)
         write_wav_pcm_48k(log_dir / "task-ack.wav", ack_audio)
         result["mapping"] = await wait_for_mapping(harness.session_map, room, 25)
 
         unrelated_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "unrelated.wav")
+        unrelated_send_done = time.monotonic()
         unrelated_audio = await client.wait_for_audio(timeout=25)
+        result["unrelated_latency_s"] = turn_latency(client, unrelated_send_done)
         unrelated_answer, unrelated_index = await wait_for_assistant_item(
             harness.agent_log, unrelated_start, r"\bblue\b", 25
         )
@@ -386,7 +397,9 @@ async def run_scenario(
         resume_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "resume.wav")
+        resume_send_done = time.monotonic()
         resume_audio = await client.wait_for_audio(timeout=timeout)
+        result["resume_latency_s"] = turn_latency(client, resume_send_done)
         result["resume_answer"] = await wait_for_assistant(
             harness.agent_log, resume_start, r"\bzebra\b", timeout
         )

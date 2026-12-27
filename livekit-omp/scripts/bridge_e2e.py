@@ -99,7 +99,11 @@ class BridgeClient:
         async def reader() -> None:
             async for message in ws:
                 if message.type == aiohttp.WSMsgType.TEXT:
-                    events.append(json.loads(message.data))
+                    event = json.loads(message.data)
+                    # Monotonic arrival time lets latency measurements subtract the
+                    # send moment without polling granularity.
+                    event["_t"] = time.monotonic()
+                    events.append(event)
 
         task = asyncio.create_task(reader())
         client = cls(ws, events, task, session)
@@ -135,7 +139,8 @@ class BridgeClient:
             start,
         )
 
-    async def wait_response(self, start: int, expected: str, timeout: float) -> dict:
+    async def wait_response(self, start: int, expected: str | tuple[str, ...], timeout: float) -> dict:
+        expected_terms = (expected,) if isinstance(expected, str) else expected
         deadline = time.monotonic() + timeout
         states: dict[str, dict] = {}
         scan = start
@@ -147,27 +152,35 @@ class BridgeClient:
                 response_id = event.get("response_id", "")
                 if kind == "response.created":
                     response_id = event["response"]["id"]
-                    states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": ""}
+                    states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None}
                 elif kind == "response.output_audio.delta":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": ""})
+                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
                     state["audio_bytes"] += len(base64.b64decode(event["delta"], validate=True))
+                    if state["first_audio_t"] is None:
+                        state["first_audio_t"] = event.get("_t")
                 elif kind == "response.output_audio_transcript.delta":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": ""})
+                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
                     state["transcript"] += event.get("delta", "")
                 elif kind == "response.output_audio_transcript.done":
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": ""})
+                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
                     state["transcript"] = event.get("transcript", state["transcript"])
                 elif kind == "response.done":
                     response_id = event["response"]["id"]
-                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": ""})
+                    state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
                     state["done_status"] = event["response"].get("status", "")
             for response_id, state in states.items():
-                if expected.lower() in state["transcript"].lower() and state["audio_bytes"] > 0 and state["done_status"]:
+                transcript = state["transcript"].lower()
+                if (
+                    any(term.lower() in transcript for term in expected_terms)
+                    and state["audio_bytes"] > 0
+                    and state["done_status"]
+                ):
                     return {
                         "response_id": response_id,
                         "transcript": state["transcript"],
                         "audio_bytes": state["audio_bytes"],
                         "done_status": state["done_status"],
+                        "_t": state["first_audio_t"],
                     }
             await asyncio.sleep(0.05)
         raise TimeoutError(f"response timeout for {expected!r}: states={states}")
@@ -231,23 +244,29 @@ async def run_bridge_scenario(clips_dir: Path, log_dir: Path, fake_speech: bool)
 
         client = await BridgeClient.connect(room)
         await client.send_wav(clips_dir / "hello.wav")
+        hello_send_done = time.monotonic()
         await wait_event(client.events, lambda e: e.get("type") == "input_audio_buffer.speech_started", 30)
         user_event, _ = await client.wait_user_transcript(0, 30)
         hello_text = user_event["transcript"].lower()
         if "two plus two" not in hello_text and "2 plus 2" not in hello_text:
             raise AssertionError(f"unexpected hello transcript: {user_event}")
         await client.ws.send_json({"type": "response.create", "response": {"metadata": {"input_item_id": user_event["item_id"]}}})
-        hello = await client.wait_response(0, "four", 30)
+        # The agent phrases the answer as "4" or "four" depending on the model's
+        # mood, so accept either spelling.
+        hello = await client.wait_response(0, ("four", " 4"), 30)
         result["hello"] = hello
+        result["hello_latency_s"] = round(hello["_t"] - hello_send_done, 3) if hello["_t"] else None
 
         task_start = len(client.events)
         await client.send_wav(clips_dir / "task.wav")
+        task_send_done = time.monotonic()
         task_user, _ = await client.wait_user_transcript(task_start, 30)
         if "zebra" not in task_user["transcript"].lower():
             raise AssertionError(f"unexpected task transcript: {task_user}")
         await client.ws.send_json({"type": "response.create", "response": {"metadata": {"input_item_id": task_user["item_id"]}}})
         task_result = await client.wait_response(task_start, "zebra", 90)
         result["task"] = task_result
+        result["task_latency_s"] = round(task_result["_t"] - task_send_done, 3) if task_result["_t"] else None
         result["token"] = {"url": token_data["url"], "room": token_data["room"], "identity": token_data["identity"]}
 
         # The store mirrors the chat: every spoken turn travelled
