@@ -106,7 +106,9 @@ Tracked in TODO.md under "ChatGPT realtime voice parity gaps".
 
 - STT emotion/paralinguistics (gap 2): needs an audio-capable model.
 - True full-duplex speech-to-speech (replaces the cascade brain): deferred, see
-  TODO.md "Audio-native and sound understanding".
+  TODO.md "Audio-native and sound understanding". Candidate models researched in
+  docs/voice-research.md "Local speech-to-speech candidates": Haru-4B (~12 GB) and
+  PersonaPlex-7B (~9.7 GB FP8) fit the RX 7900 XTX; the open risk is the AMD frame loop.
 - Visual context (ChatGPT voice-with-video): no camera path in the stack yet.
 - Progressive audio streaming from the LLM: the conversational LLM is text-only via
   OpenRouter; TTS synthesizes per sentence.

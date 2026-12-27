@@ -116,6 +116,27 @@ Bind speech servers to `127.0.0.1`. speech.cpp's server has no authentication. R
 2. Try `/collab` first: run `omp` in a tmux session on the home box, `/collab`, open the link on the phone, add to home screen. Set `collab.autoStart: control` to host every interactive session. This gives the exact same session with prompt and interrupt.
 3. Build a custom bridge only if those two miss the voice controls (repeat, stop, spoken progress). Use omp RPC/ACP or `/collab`, speech.cpp, and a push-to-talk PWA.
 
+## Local speech-to-speech candidates
+
+Research for the deferred full-duplex gap (parity doc gap 2). All run on one GPU;
+the target card is the RX 7900 XTX (24 GB, RDNA3). VRAM figures are for the
+weights plus a live session, from the model cards and local runs reported below.
+
+| Model | Size | VRAM (live) | Duplex | Notes for this box |
+| --- | --- | --- | --- | --- |
+| [PersonaPlex-7B](https://huggingface.co/nvidia/personaplex-7b-v1) | 7.2B | ~16.9 GB FP16, ~9.7 GB FP8, ~6.1 GB INT4 | full | Persona control via text prompts and voice conditioning. NVIDIA-tested (A100/H100); a [ROCm port](https://github.com/HrMarcussen/personaplex-rocm) exists for AMD. Fits 24 GB at FP16 with headroom. |
+| [Moshi](https://github.com/kyutai-labs/moshi) | 7.2B | same family as PersonaPlex (PersonaPlex is built on it) | full | The base model; Mimi streaming codec. Reference implementation is CUDA-centric; AMD needs the ROCm/Vulkan path. |
+| [Haru-4B](https://huggingface.co/higurashi-ai/Haru-4B) | 4B | ~12 GB, real-time on a 16 GB card | full | 133 ms frames, listens and speaks at once, multilingual. A [vllm-omni recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/higurashi-ai/Haru-4B-H200.md) exists for WebSocket serving. Lightest full-duplex option; leaves VRAM for the LLM and TTS. |
+| [SALMONN-omni](https://proceedings.neurips.cc/paper_files/paper/2025/file/233aee920dab065709145371b5900b8f-Paper-Conference.pdf) | speech LLM | not published for local | full | Standalone speech LLM without codec injection; Mamba streaming encoder. Heavier engineering to serve. |
+| [Voxtral](https://mistral.ai/news/voxtral) | 3B / 24B | 3B fits easily | no (understanding only) | Speech understanding, not duplex generation; useful as an STT upgrade, not a brain replacement. |
+| [Dialogue-to-Duplex](https://huggingface.co/penguinfish1688/dialogue-to-duplex) | derived | depends on base | full | Turns a pretrained speech model into full-duplex; a path to reuse whatever audio model lands next. |
+
+Fit verdict for the RX 7900 XTX: Haru-4B (~12 GB) is the safest first trial because
+it leaves room for the conversational LLM and TTS beside it; PersonaPlex-7B at FP8
+(~9.7 GB) or FP16 (~16.9 GB) fits with the ROCm port. The open risk is AMD: every
+reference implementation is PyTorch/CUDA, so the first step is proving a frame loop
+runs real-time on RDNA3 before wiring it into the room.
+
 ## Sources
 
 - [Krisp open-weight voice models tracker](https://voice-ai-newsletter.krisp.ai/p/open-weight-voice-models-tracker)
