@@ -151,6 +151,7 @@ models:
       --port ${PORT} --host 127.0.0.1
       --no-api-key
     proxy: http://127.0.0.1:${PORT}
+    unloadTimeout: 30
     useModelName: qwen4-35b-a3b-balanced   # Strata's build recognition requires this model_name
     aliases:
       - "qwen4-35b-a3b-balanced"
