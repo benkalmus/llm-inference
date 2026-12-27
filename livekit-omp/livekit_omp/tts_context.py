@@ -30,7 +30,7 @@ QWEN_VOICES = (
 
 # Qwen3-TTS CustomVoice follows the ``instructions`` field as a style directive.
 DELIVERY_INSTRUCTIONS = {
-    "neutral": "Speak clearly and naturally at a steady, warm conversational pace.",
+    "neutral": "Speak clearly and naturally at a steady conversational pace.",
     "urgent": "Speak with urgent, alert emphasis, a little faster, stressing the important words.",
     "lively": "Speak brightly and energetically with a lively, upbeat tone.",
     "soft": "Speak softly and gently in a calm, reassuring tone, a little slower.",
