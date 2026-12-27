@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,20 @@ class Settings:
     tts_sample_rate: int = 24000
     worker_poll_interval: float = 0.25
     max_chat_items: int = 60
+    voice_state_path: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
+        voice_state_path = _voice_state_path()
+        # A voice chosen on the fly persists and overrides the env default.
+        tts_voice = os.getenv("OMP_VOICE_TTS_VOICE", "ryan")
+        if voice_state_path:
+            try:
+                stored = Path(voice_state_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                stored = ""
+            if stored:
+                tts_voice = stored
         return cls(
             livekit_url=os.getenv("LIVEKIT_URL", "ws://127.0.0.1:7880"),
             livekit_api_key=os.getenv("LIVEKIT_API_KEY", "devkey"),
@@ -43,9 +55,21 @@ class Settings:
             tts_model=os.getenv(
                 "OMP_VOICE_TTS_MODEL", "Qwen3-TTS-12Hz-1.7B-CustomVoice"
             ),
-            tts_voice=os.getenv("OMP_VOICE_TTS_VOICE", "ryan"),
+            tts_voice=tts_voice,
             tts_response_format=os.getenv("OMP_VOICE_TTS_RESPONSE_FORMAT", "wav"),
             tts_sample_rate=int(os.getenv("OMP_VOICE_TTS_SAMPLE_RATE", "24000")),
             worker_poll_interval=float(os.getenv("OMP_WORKER_POLL_INTERVAL", "0.25")),
             max_chat_items=int(os.getenv("OMP_VOICE_MAX_CHAT_ITEMS", "60")),
+            voice_state_path=voice_state_path,
         )
+
+
+def _voice_state_path() -> str:
+    """Return the path holding the last spoken voice chosen on the fly."""
+    override = os.getenv("OMP_VOICE_STATE_PATH", "").strip()
+    if override:
+        return override
+    home = os.getenv("HOME", "").strip()
+    if not home:
+        return ""
+    return str(Path(home) / ".local" / "state" / "livekit-omp" / "voice")

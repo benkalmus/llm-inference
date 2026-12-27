@@ -115,3 +115,5 @@ turn taking and already handles echo, backchannels, and stop words.
 - 2026-12-27: ContextTTS per-utterance delivery instructions (gap 1) landed.
 - 2026-12-27: session new/switch/swap control across worker and agent (gap 3) landed.
 - 2026-12-27: rolling-window chat context trim under a configurable item bound (gap 4) landed.
+- 2026-12-27: on-the-fly voice switching with persistence (gap 5) landed; self-reconfiguration
+  runs through the existing omp_task tool, which can edit the agent's own config.

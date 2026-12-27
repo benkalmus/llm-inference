@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 
 from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command, trim_chat_ctx
 from livekit_omp.echo_guard import EchoGuard
@@ -102,6 +104,43 @@ class TestTrimChatCtx(unittest.TestCase):
         self.assertEqual(ctx.items[0].role, "system")
         self.assertEqual(len(ctx.items), 4)
         self.assertEqual([i.text_content for i in ctx.items[1:]], ["5", "6", "7"])
+
+
+class FakeTTS:
+    def __init__(self) -> None:
+        self.voice = "ryan"
+        self.updates: list[str] = []
+
+    def update_options(self, *, voice=None) -> None:
+        if voice is not None:
+            self.voice = voice
+            self.updates.append(voice)
+
+
+class VoiceSetVoiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sets_voice_updates_tts_and_persists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "voice"
+            tts = FakeTTS()
+            agent = VoiceAgent("chat-1", FakeWorker(), tts=tts, voice_state_path=str(state))  # type: ignore[arg-type]
+            result = await agent.omp_set_voice(FakeContext(), "serena")
+            self.assertEqual(tts.voice, "serena")
+            self.assertEqual(state.read_text(), "serena")
+            self.assertIn("serena", result)
+
+    async def test_rejects_unknown_voice(self) -> None:
+        tts = FakeTTS()
+        agent = VoiceAgent("chat-1", FakeWorker(), tts=tts)  # type: ignore[arg-type]
+        result = await agent.omp_set_voice(FakeContext(), "notavoice")
+        self.assertEqual(tts.updates, [])
+        self.assertIn("do not know", result)
+
+    async def test_rejects_empty_voice(self) -> None:
+        tts = FakeTTS()
+        agent = VoiceAgent("chat-1", FakeWorker(), tts=tts)  # type: ignore[arg-type]
+        result = await agent.omp_set_voice(FakeContext(), "  ")
+        self.assertEqual(tts.updates, [])
+        self.assertIn("which voice", result)
 
 
 class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):

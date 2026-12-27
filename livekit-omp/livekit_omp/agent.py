@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+from pathlib import Path
 
 from livekit.agents import (
     Agent,
@@ -20,7 +21,7 @@ from livekit.plugins import openai, silero
 
 from .config import Settings
 from .echo_guard import EchoGuard
-from .tts_context import ContextTTS
+from .tts_context import QWEN_VOICES, ContextTTS
 from .worker_client import WorkerClient, WorkerError
 
 logger = logging.getLogger("livekit-omp")
@@ -106,10 +107,19 @@ ASYNC_TOOL_HANDLING = {
 
 
 class VoiceAgent(Agent):
-    def __init__(self, chat_id: str, worker: WorkerClient, chat_ctx: ChatContext | None = None) -> None:
+    def __init__(
+        self,
+        chat_id: str,
+        worker: WorkerClient,
+        chat_ctx: ChatContext | None = None,
+        tts: ContextTTS | None = None,
+        voice_state_path: str = "",
+    ) -> None:
         super().__init__(instructions=VOICE_INSTRUCTIONS, chat_ctx=chat_ctx)
         self.chat_id = chat_id
         self.worker = worker
+        self._tts = tts
+        self.voice_state_path = voice_state_path
         self._active_task_id: str | None = None
 
     @function_tool(
@@ -247,6 +257,31 @@ class VoiceAgent(Agent):
         if not ok:
             return f"I could not swap with {other}; both conversations must be saved."
         return f"Swapped sessions with {other}. Each conversation now resumes the other's work."
+
+    @function_tool()
+    async def omp_set_voice(self, ctx: RunContext, voice: str) -> str:
+        """Change the spoken voice used for this agent, on the fly.
+
+        Args:
+            voice: One of the available voices: aiden, dylan, eric, ono_anna,
+                ryan, serena, sohee, uncle_fu, vivian.
+        """
+        choice = voice.strip().lower()
+        if not choice:
+            return "Tell me which voice to use. Available: " + ", ".join(QWEN_VOICES) + "."
+        if choice not in QWEN_VOICES:
+            return f"I do not know the voice {choice}. Available: " + ", ".join(QWEN_VOICES) + "."
+        if self._tts is None:
+            return "Voice switching is not available right now."
+        self._tts.update_options(voice=choice)
+        if self.voice_state_path:
+            try:
+                path = Path(self.voice_state_path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(choice, encoding="utf-8")
+            except OSError:
+                logger.warning("voice state persist failed path=%s", self.voice_state_path)
+        return f"Voice set to {choice}. Your next reply will use it."
 
     @function_tool()
     async def omp_search(self, ctx: RunContext, query: str, limit: int = 5) -> str:
@@ -442,7 +477,7 @@ def register_voice_events(session: AgentSession, room, guard: EchoGuard, router:
     return asyncio.create_task(publish_voice_events(room, queue), name="voice-events-publisher")
 
 
-def build_session(settings: Settings) -> AgentSession:
+def build_session(settings: Settings) -> tuple[AgentSession, ContextTTS]:
     if not settings.llm_api_key:
         raise RuntimeError("OPENROUTER_API_KEY is required for the conversational LLM")
 
@@ -468,7 +503,7 @@ def build_session(settings: Settings) -> AgentSession:
         response_format=settings.tts_response_format,
         sample_rate=settings.tts_sample_rate,
     )
-    return AgentSession(
+    session = AgentSession(
         stt=stt,
         llm=llm,
         tts=tts,
@@ -493,6 +528,7 @@ def build_session(settings: Settings) -> AgentSession:
             },
         },
     )
+    return session, tts
 
 
 async def announce_dialog(session: AgentSession, prompt: str) -> None:
@@ -560,8 +596,14 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
                 seeded.add_message(role=role, content=text)
     except WorkerError:
         logger.warning("voice seed failed chat_id=%s", chat_id, exc_info=True)
-    agent = VoiceAgent(chat_id, worker, chat_ctx=seeded)
-    session = build_session(settings)
+    agent = VoiceAgent(
+        chat_id,
+        worker,
+        chat_ctx=seeded,
+        voice_state_path=settings.voice_state_path,
+    )
+    session, tts = build_session(settings)
+    agent._tts = tts
     guard = EchoGuard(is_stop_command)
     router = OverlapRouter(session, agent, worker, guard)  # subscribes overlap handlers to the session
     publisher = register_voice_events(session, ctx.room, guard, router)

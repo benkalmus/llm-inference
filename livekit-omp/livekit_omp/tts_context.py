@@ -15,6 +15,20 @@ from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 from livekit.agents.types import APIConnectOptions
 from livekit.plugins import openai
 
+# The Qwen3-TTS CustomVoice voices the backend accepts. The tts proxy falls back
+# to the default voice for anything outside this set, so the agent validates here.
+QWEN_VOICES = (
+    "aiden",
+    "dylan",
+    "eric",
+    "ono_anna",
+    "ryan",
+    "serena",
+    "sohee",
+    "uncle_fu",
+    "vivian",
+)
+
 # Qwen3-TTS CustomVoice follows the ``instructions`` field as a style directive.
 DELIVERY_INSTRUCTIONS = {
     "neutral": "Speak clearly and naturally at a steady, warm conversational pace.",
