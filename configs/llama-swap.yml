@@ -25,6 +25,7 @@ macros:
   "strata-py": "/mnt/ct-nvme/strata/local-share/components/control/0.1.94/python/bin/python3.12"
   "strata-server": "/mnt/ct-nvme/strata/local-share/components/control/0.1.94/serve/server.py"
   "speech-bin": "/home/benkalmus/.local/bin/speech"
+  "haru-venv": "/home/benkalmus/repos/Haru/.venv/bin"
   # Shared flags for every model (${...} macro).
   # --jinja: native chat template, needed for tool calling + Qwen thinking.
   # --ctx-checkpoints 32 (default): rollback points for edits/resends; each consumes host RAM from cache-ram, so raise only if edits feel slow.
@@ -545,6 +546,28 @@ models:
     unlisted: true   # hidden from /v1/models so omp discovery lists only chat models; still requestable by ID
     checkEndpoint: /health
     ttl: *global-ttl
+
+  # ---------------------------------------------------------------
+  # Haru-4B full-duplex speech-to-speech (PyTorch ROCm, higurashi-ai).
+  # Served by the Haru aiohttp demo: health at /api/ready, conversation over
+  # the /api/chat WebSocket. On demand, global TTL; unlisted like the other
+  # speech models. Loads ~12 GB VRAM, so it shares the card with the LLM and
+  # TTS and runs slower while Qwen4 occupies the GPU.
+  # ---------------------------------------------------------------
+  "haru-4b":
+    cmd: >
+      ${haru-venv}/haru-server
+      --model /mnt/ct-nvme/s2s-models/Haru-4B
+      --host 127.0.0.1 --port ${PORT}
+      --warmup-frames 0
+    proxy: http://127.0.0.1:${PORT}
+    unlisted: true
+    checkEndpoint: /api/ready
+    ttl: *global-ttl
+    name: Haru-4B full-duplex s2s
+    capabilities:
+      in: [audio]
+      out: [audio, text]
 
 matrix:
   vars:

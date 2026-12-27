@@ -137,6 +137,27 @@ it leaves room for the conversational LLM and TTS beside it; PersonaPlex-7B at F
 reference implementation is PyTorch/CUDA, so the first step is proving a frame loop
 runs real-time on RDNA3 before wiring it into the room.
 
+### Haru-4B local setup (done)
+
+Haru-4B is downloaded and registered in llama-swap as a managed model, so it loads
+and unloads on demand beside the LLM and TTS instead of running as a standalone
+service.
+
+- Checkpoint: `/mnt/ct-nvme/s2s-models/Haru-4B` (9.9 GB, `higurashi-ai/Haru-4B`).
+- Server code: `~/repos/Haru` (shallow clone); the PyTorch package lives in `Haru/haru/`.
+- Virtualenv: `~/repos/Haru/.venv` with `torch 2.9.1+rocm6.3` (ROCm 6.3) and the
+  `haru-speech` package installed editable from `Haru/haru/`.
+- llama-swap entry `haru-4b` in `configs/llama-swap.yml`: runs
+  `haru-server --model /mnt/ct-nvme/s2s-models/Haru-4B --port ${PORT} --warmup-frames 0`,
+  proxies to `http://127.0.0.1:${PORT}`, health at `/api/ready`, `unlisted`, global TTL.
+  The conversation is the `/api/chat` WebSocket; the demo page is at `/`.
+- `configs/llama-swap.service` now passes `-watch-config` so config edits hot-reload
+  without a restart.
+- Smoke test: requesting the model loads it, `GET /upstream/haru-4b/api/ready` returns
+  200 and `/api/config` lists the languages, then `POST /api/models/unload/haru-4b`
+  frees the VRAM. It has not been driven through a live conversation yet; that is the
+  next step once the GPU is free of the coding model.
+
 ## Sources
 
 - [Krisp open-weight voice models tracker](https://voice-ai-newsletter.krisp.ai/p/open-weight-voice-models-tracker)

@@ -9,6 +9,7 @@ StartLimitBurst=3
 Type=simple
 ExecStart=%h/repos/llm-inference/llama-swap/llama-swap \
   -config %h/repos/llm-inference/configs/llama-swap.yml \
+  -watch-config \
   -listen 0.0.0.0:9900
 Restart=on-failure
 RestartSec=10
