@@ -184,6 +184,51 @@ class BridgeClient:
             await asyncio.sleep(0.05)
         raise TimeoutError(f"response timeout for {expected!r}: states={states}")
 
+    async def collect_responses(self, start: int, expected: str | tuple[str, ...]) -> list[dict]:
+        """Collect all completed responses matching the expected terms from the
+        event stream, not just the first. Used to catch duplicate replies when
+        STT splits one clip into multiple user items."""
+        expected_terms = (expected,) if isinstance(expected, str) else expected
+        states: dict[str, dict] = {}
+        scan = start
+        for event in self.events[scan:]:
+            kind = event.get("type")
+            response_id = event.get("response_id", "")
+            if kind == "response.created":
+                response_id = event["response"]["id"]
+                states[response_id] = {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None}
+            elif kind == "response.output_audio.delta":
+                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+                state["audio_bytes"] += len(base64.b64decode(event["delta"], validate=True))
+                if state["first_audio_t"] is None:
+                    state["first_audio_t"] = event.get("_t")
+            elif kind == "response.output_audio_transcript.delta":
+                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+                state["transcript"] += event.get("delta", "")
+            elif kind == "response.output_audio_transcript.done":
+                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+                state["transcript"] = event.get("transcript", state["transcript"])
+            elif kind == "response.done":
+                response_id = event["response"]["id"]
+                state = states.setdefault(response_id, {"transcript": "", "audio_bytes": 0, "done_status": "", "first_audio_t": None})
+                state["done_status"] = event["response"].get("status", "")
+        results = []
+        for response_id, state in states.items():
+            transcript = state["transcript"].lower()
+            if (
+                any(term.lower() in transcript for term in expected_terms)
+                and state["audio_bytes"] > 0
+                and state["done_status"]
+            ):
+                results.append({
+                    "response_id": response_id,
+                    "transcript": state["transcript"],
+                    "audio_bytes": state["audio_bytes"],
+                    "done_status": state["done_status"],
+                    "_t": state["first_audio_t"],
+                })
+        return results
+
 
 async def run_bridge_scenario(clips_dir: Path, log_dir: Path, fake_speech: bool) -> dict:
     fake_server = None
@@ -251,10 +296,18 @@ async def run_bridge_scenario(clips_dir: Path, log_dir: Path, fake_speech: bool)
             raise AssertionError(f"unexpected hello transcript: {user_event}")
         await client.ws.send_json({"type": "response.create", "response": {"metadata": {"input_item_id": user_event["item_id"]}}})
         # The agent phrases the answer as "4" or "four" depending on the model's
-        # mood, so accept either spelling.
-        hello = await client.wait_response(0, ("four", " 4"), 30)
-        result["hello"] = hello
-        result["hello_latency_s"] = round(hello["_t"] - hello_send_done, 3) if hello["_t"] else None
+        # mood, so accept either spelling. Collect all responses for this turn,
+        # not just the first match, to catch duplicate replies from STT splits.
+        hello_first = await client.wait_response(0, ("four", " 4"), 30)
+        # Wait for quiescence: no new responses for 5 seconds.
+        await asyncio.sleep(5)
+        hello_all = await client.collect_responses(0, ("four", " 4"))
+        result["hello"] = hello_first
+        result["hello_response_count"] = len(hello_all)
+        result["hello_all_transcripts"] = [r["transcript"] for r in hello_all]
+        result["hello_latency_s"] = round(hello_first["_t"] - hello_send_done, 3) if hello_first["_t"] else None
+        if len(hello_all) != 1:
+            raise AssertionError(f"hello turn produced {len(hello_all)} responses, expected 1: {result['hello_all_transcripts']}")
 
         task_start = len(client.events)
         await client.send_wav(clips_dir / "task.wav")
