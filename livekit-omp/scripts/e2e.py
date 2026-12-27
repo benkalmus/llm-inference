@@ -236,6 +236,14 @@ class Harness:
             self.server_log,
         )
         wait_port(7880)
+        worker_env = os.environ.copy()
+        worker_env.update(
+            {
+                "LIVEKIT_URL": DEV_URL,
+                "LIVEKIT_API_KEY": DEV_KEY,
+                "LIVEKIT_API_SECRET": DEV_SECRET,
+            }
+        )
         self._spawn(
             "worker",
             [
@@ -252,6 +260,7 @@ class Harness:
                 str(self.session_map),
             ],
             self.worker_log,
+            env=worker_env,
         )
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -345,7 +354,8 @@ async def run_scenario(
     try:
         client = AudioClient(DEV_URL, DEV_KEY, DEV_SECRET, room, identity="e2e-user-1")
         await client.connect()
-        await wait_for_log_line(harness.agent_log, f"chat_id={room}", 15)
+        await wait_for_log_line(harness.agent_log, f"LiveKit voice agent ready chat_id={room}", 15)
+        await wait_for_log_line(harness.agent_log, "RoomIO linked to participant", 15)
 
         assistant_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
@@ -358,7 +368,7 @@ async def run_scenario(
         )
         write_wav_pcm_48k(log_dir / "hello-response.wav", hello_audio)
 
-        assistant_start = len(read_assistant_items(harness.agent_log))
+        task_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "task.wav")
         task_send_done = time.monotonic()
@@ -378,7 +388,7 @@ async def run_scenario(
         )
         result["unrelated_answer"] = unrelated_answer
         task_answer, task_index = await wait_for_assistant_item(
-            harness.agent_log, unrelated_start, r"\bzebra\b", timeout
+            harness.agent_log, task_start, r"\bzebra\b", timeout
         )
         result["task_answer"] = task_answer
         result["task_answer_merged_with_unrelated"] = task_index == unrelated_index
@@ -393,7 +403,7 @@ async def run_scenario(
 
         client = AudioClient(DEV_URL, DEV_KEY, DEV_SECRET, room, identity="e2e-user-2")
         await client.connect()
-        await wait_for_log_line(harness.agent_log, f"chat_id={room}", 15)
+        await wait_for_log_line(harness.agent_log, f"LiveKit voice agent ready chat_id={room}", 15)
         resume_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "resume.wav")

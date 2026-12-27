@@ -169,46 +169,40 @@ class VoiceSetVoiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):
-    async def test_omp_task_runs_with_chat_id_and_clears_active(self) -> None:
+    async def test_omp_task_returns_immediately_and_tracks_active(self) -> None:
         worker = FakeWorker()
         ctx = FakeContext()
         agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
 
-        runner = asyncio.create_task(agent.omp_task(ctx, "run tests"))
-        await worker.wait_started.wait()
-        worker.release.set()
-        result = await runner
+        result = await agent.omp_task(ctx, "run tests")
 
-        self.assertEqual(result, "zebra")
+        self.assertEqual(result, "The task is running.")
         self.assertEqual(worker.created, [("chat-1", "run tests")])
         self.assertEqual(ctx.updates, ["Started background task: run tests"])
-        self.assertIsNone(agent._active_task_id)
+        self.assertEqual(agent._active_task_id, "task-1")
 
     async def test_cancel_omp_task_cancels_active_task(self) -> None:
         worker = FakeWorker()
         ctx = FakeContext()
         agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
-        runner = asyncio.create_task(agent.omp_task(ctx, "wait"))
-        await worker.wait_started.wait()
+        result = await agent.omp_task(ctx, "wait")
+
+        self.assertEqual(result, "The task is running.")
+        self.assertEqual(agent._active_task_id, "task-1")
 
         message = await agent.cancel_omp_task(ctx)
-        result = await runner
 
         self.assertEqual(message, "Cancelled the background task.")
         self.assertEqual(worker.cancelled, ["task-1"])
-        self.assertIn("cancelled", result.lower())
         self.assertIsNone(agent._active_task_id)
 
     async def test_steer_omp_task_forwards_guidance(self) -> None:
         worker = FakeWorker()
         ctx = FakeContext()
         agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
-        runner = asyncio.create_task(agent.omp_task(ctx, "search"))
-        await worker.wait_started.wait()
+        await agent.omp_task(ctx, "search")
 
         message = await agent.steer_omp_task(ctx, "focus on python")
-        worker.release.set()
-        await runner
 
         self.assertEqual(message, "Sent that guidance to the background task.")
         self.assertEqual(worker.steered, [("task-1", "focus on python")])
@@ -355,6 +349,18 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "uh-huh"})())
         await asyncio.sleep(0)
         self.assertEqual(router._pending_asides, [])
+        self.assertEqual(session.interrupted, [])
+
+    async def test_topic_change_interrupts(self) -> None:
+        session, _agent, _worker, router = self.make_router()
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit(
+            "user_input_transcribed",
+            type("E", (), {"is_final": True, "transcript": "actually tell me about the weather"})(),
+        )
+        await asyncio.sleep(0)
+        self.assertEqual(session.interrupted, [True])
+        self.assertEqual(router._pending_asides, ["actually tell me about the weather"])
 
     async def test_overflow_drops_oldest_aside(self) -> None:
         session, _agent, _worker, router = self.make_router()

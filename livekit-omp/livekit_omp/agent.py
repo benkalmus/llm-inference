@@ -32,7 +32,7 @@ TASK_EVENT_TOPIC = "omp.task"
 VOICE_INSTRUCTIONS = """You are a fast, natural voice assistant with a background OMP worker on the user's machine.
 Answer ordinary conversation and quick questions yourself immediately.
 Use omp_task whenever the user asks you to inspect or change files, run commands, debug code, or perform work on their machine.
-Before starting an omp_task, acknowledge briefly and naturally. Do not pretend the work is finished while the task is running.
+Before starting an omp_task, acknowledge in one short sentence such as "On it." Do not restate the task or predict its output. Do not pretend the work is finished while the task is running.
 Keep talking normally if the user asks something else while a background task runs.
 When a background task returns a result, deliver it as a short spoken follow-up naming what it answers.
 Use cancel_omp_task to stop the current background task and steer_omp_task to pass additional guidance to it.
@@ -151,15 +151,9 @@ class VoiceAgent(Agent):
         await ctx.update(f"Started background task: {task}")
         task_id = await self.worker.create_task(self.chat_id, task)
         self._active_task_id = task_id
-        try:
-            return await self.worker.wait_task(task_id)
-        except WorkerError as exc:
-            if "cancelled" in str(exc).lower():
-                return "The background task was cancelled."
-            raise
-        finally:
-            if self._active_task_id == task_id:
-                self._active_task_id = None
+        # Return at once so the acknowledgment is spoken before OMP finishes
+        # launching; the result is announced by the task event when it lands.
+        return "The task is running."
 
     @function_tool()
     async def cancel_omp_task(self, ctx: RunContext) -> str:
@@ -168,6 +162,7 @@ class VoiceAgent(Agent):
         if not task_id:
             return "There is no running background task."
         await self.worker.cancel_task(task_id)
+        self._active_task_id = None
         return "Cancelled the background task."
 
     @function_tool()
@@ -393,6 +388,9 @@ class OverlapRouter:
                 # Backchannel: steer only, never queue an aside that would force
                 # a reply once the agent goes idle.
                 return
+            # A real interjection (topic change) cuts the agent off; the aside
+            # is still answered once the session goes idle.
+            await self._session.interrupt(force=True)
             self._queue_aside(text)
         except Exception:
             logger.warning("overlap routing failed", exc_info=True)
@@ -575,47 +573,13 @@ async def announce_task_event(session: AgentSession, event: dict) -> None:
         logger.warning("task event announcement skipped state=%s", state)
 
 
-def _multipart_audio(model: str, pcm: bytes) -> tuple[bytes, str]:
-    """Build a multipart/form-data body carrying one WAV clip for transcription."""
-    import io
-    import wave
-
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(16000)
-        wav.writeframes(pcm)
-    audio = buffer.getvalue()
-    boundary = "----livekitompwarm"
-    parts = [
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="model"\r\n\r\n{model}\r\n'.encode(),
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="file"; filename="warm.wav"\r\n'.encode(),
-        b"Content-Type: audio/wav\r\n\r\n",
-        audio,
-        f"\r\n--{boundary}--\r\n".encode(),
-    ]
-    body = b"".join(parts)
-    return body, f"multipart/form-data; boundary={boundary}"
-
-
 async def warm_models(settings: Settings) -> None:
-    """Load the STT and TTS models before the first spoken turn.
+    """Load the TTS model before the first spoken turn.
 
     llama-swap evicts idle models after the global TTL, so a cold call pays a
     multi-second model load on the first utterance. Warming at startup keeps the
     first turn fast; the TTL then holds the models for the life of the call.
     """
-    # A silent WAV transcription loads the STT model; GET /v1/models only lists.
-    stt_body = _multipart_audio(settings.stt_model, b"\x00" * 3200)
-    stt_request = urllib.request.Request(
-        f"{settings.stt_base_url}/audio/transcriptions",
-        data=stt_body,
-        headers={"Content-Type": stt_body.content_type},
-        method="POST",
-    )
     tts_payload = json.dumps(
         {
             "model": settings.tts_model,
@@ -642,20 +606,17 @@ async def warm_models(settings: Settings) -> None:
         await asyncio.to_thread(send)
         logger.info("warmed %s model", name)
 
-    await asyncio.gather(
-        warm("stt", stt_request),
-        warm("tts", tts_request),
-    )
+    await warm("tts", tts_request)
 
 
 async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     settings = settings or Settings.from_env()
     chat_id = ctx.room.name
     logger.info("starting LiveKit voice agent chat_id=%s", chat_id)
+    # Warm before joining so the first utterance never races a cold TTS load;
+    # the client waits for the agent to appear.
+    await warm_models(settings)
     await ctx.connect()
-    # Warm after joining so the client sees the agent immediately; the warm
-    # runs while the first utterance is still being captured.
-    asyncio.create_task(warm_models(settings))
 
     worker = WorkerClient(
         settings.worker_url,
@@ -716,6 +677,9 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
             pending_dialog["id"] = dialog.get("id")
             asyncio.create_task(announce_dialog(session, dialog.get("prompt") or ""))
         else:
+            task = event.get("task") or {}
+            if task.get("state") in ("completed", "failed", "cancelled") and task.get("task_id") == agent._active_task_id:
+                agent._active_task_id = None
             asyncio.create_task(announce_task_event(session, event))
 
     @session.on("conversation_item_added")
