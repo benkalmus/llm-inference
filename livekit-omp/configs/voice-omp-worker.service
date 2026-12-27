@@ -6,6 +6,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h
+EnvironmentFile=-%h/.config/livekit-omp.env
+Environment=LIVEKIT_URL=ws://100.64.0.1:7880
 ExecStart=%h/repos/llm-inference/configs/run-speech-omp-proxy.sh \
   %h/.config/speech-realtime.env \
   %h/repos/llm-inference/speech-omp-proxy/voice-omp-worker \

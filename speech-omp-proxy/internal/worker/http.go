@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+
+	"speech-omp-proxy/internal/omprpc"
 )
 
 const maxRequestBody = 1 << 20
@@ -38,8 +41,93 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleCreate(w, r)
 	case strings.HasPrefix(path, "/v1/tasks/"):
 		s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
+	case path == "/v1/voice/turns":
+		s.handleVoiceTurns(w, r)
+	case strings.HasPrefix(path, "/v1/dialogs/"):
+		s.handleDialogAnswer(w, r, strings.TrimPrefix(path, "/v1/dialogs/"))
 	default:
 		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+type dialogAnswerRequest struct {
+	Cancelled bool   `json:"cancelled"`
+	Value     string `json:"value"`
+}
+
+// handleDialogAnswer delivers the user's answer to a pending OMP dialog.
+func (s *Service) handleDialogAnswer(w http.ResponseWriter, r *http.Request, requestID string) {
+	if requestID == "" {
+		writeError(w, http.StatusBadRequest, "missing dialog id")
+		return
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req dialogAnswerRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	dialogs := s.dialogs
+	s.mu.Unlock()
+	if dialogs == nil {
+		writeError(w, http.StatusServiceUnavailable, "dialog coordinator disabled")
+		return
+	}
+	resp := omprpc.UIDialogResponse{Cancelled: req.Cancelled, Value: req.Value}
+	if !dialogs.Answer(requestID, resp) {
+		writeError(w, http.StatusNotFound, "no pending dialog with that id")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type voiceTurnRequest struct {
+	ChatID string `json:"chat_id"`
+	Role   string `json:"role"`
+	Text   string `json:"text"`
+}
+
+// handleVoiceTurns serves the voice chat store: POST appends a spoken turn,
+// GET returns the most recent turns for a chat.
+func (s *Service) handleVoiceTurns(w http.ResponseWriter, r *http.Request) {
+	if s.voice == nil {
+		writeError(w, http.StatusServiceUnavailable, "voice store disabled")
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		var req voiceTurnRequest
+		if err := decodeJSON(r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.voice.Append(req.ChatID, req.Role, req.Text); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ok"})
+	case http.MethodGet:
+		chatID := r.URL.Query().Get("chat_id")
+		limit := 10
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			var err error
+			limit, err = strconv.Atoi(raw)
+			if err != nil || limit <= 0 {
+				writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+				return
+			}
+		}
+		turns, err := s.voice.Recent(chatID, limit)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"chat_id": chatID, "turns": turns})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
 }
 

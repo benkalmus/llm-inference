@@ -52,6 +52,22 @@ type PromptError struct {
 
 func (e *PromptError) Error() string { return e.Message }
 
+// UIDialog is one interactive OMP request that needs a user answer (confirm,
+// select, input, and similar non-passive dialogs).
+type UIDialog struct {
+	Method  string         `json:"method"`
+	ID      string         `json:"id"`
+	Prompt  string         `json:"prompt,omitempty"`
+	Options []string       `json:"options,omitempty"`
+	Payload map[string]any `json:"-"`
+}
+
+// UIDialogResponse is the user's answer to a UIDialog.
+type UIDialogResponse struct {
+	Cancelled bool   `json:"cancelled"`
+	Value     string `json:"value,omitempty"`
+}
+
 // Options configures one OMP RPC subprocess.
 type Options struct {
 	Command        []string
@@ -61,6 +77,9 @@ type Options struct {
 	CommandTimeout time.Duration
 	AbortTimeout   time.Duration
 	Logf           func(format string, args ...any)
+	// DialogHandler answers interactive OMP dialogs. When nil, non-passive
+	// dialogs are cancelled as before.
+	DialogHandler func(dialog *UIDialog) (UIDialogResponse, error)
 }
 
 type commandResult struct {
@@ -355,14 +374,41 @@ func (p *Process) answerUIMethod(frame map[string]any) {
 	if !ok || requestID == "" {
 		return
 	}
-	p.opts.Logf("omp: cancelling interactive OMP dialog method=%q", method)
-	if err := p.sendFrame(map[string]any{
-		"type":      "extension_ui_response",
-		"id":        requestID,
-		"cancelled": true,
-	}); err != nil {
+	if p.opts.DialogHandler == nil {
+		p.opts.Logf("omp: cancelling interactive OMP dialog method=%q", method)
+		if err := p.sendFrame(map[string]any{
+			"type":      "extension_ui_response",
+			"id":        requestID,
+			"cancelled": true,
+		}); err != nil {
+			p.opts.Logf("omp: could not answer OMP dialog: %v", err)
+		}
+		return
+	}
+	dialog := &UIDialog{Method: method, ID: requestID, Payload: frame}
+	dialog.Prompt = uiDialogPrompt(frame)
+	response, err := p.opts.DialogHandler(dialog)
+	if err != nil {
+		p.opts.Logf("omp: dialog method=%q failed: %v", method, err)
+		response = UIDialogResponse{Cancelled: true}
+	}
+	reply := map[string]any{"type": "extension_ui_response", "id": requestID, "cancelled": response.Cancelled}
+	if response.Value != "" {
+		reply["value"] = response.Value
+	}
+	if err := p.sendFrame(reply); err != nil {
 		p.opts.Logf("omp: could not answer OMP dialog: %v", err)
 	}
+}
+
+// uiDialogPrompt extracts the human-readable question from a ui request frame.
+func uiDialogPrompt(frame map[string]any) string {
+	for _, key := range []string{"prompt", "message", "question", "title", "label"} {
+		if text, ok := frame[key].(string); ok && text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func (p *Process) deliverActiveFrame(frame map[string]any) {

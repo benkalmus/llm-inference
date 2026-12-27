@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"speech-omp-proxy/internal/voicestore"
 )
 
 // Runner executes prompts against the OMP session layer.
@@ -27,7 +29,10 @@ type taskRecord struct {
 
 // Service owns the task queue and runs one task at a time on a single worker.
 type Service struct {
-	runner Runner
+	runner    Runner
+	voice     *voicestore.Store
+	publisher EventPublisher
+	dialogs   *DialogCoordinator
 
 	mu         sync.Mutex
 	tasks      map[string]*taskRecord
@@ -39,11 +44,13 @@ type Service struct {
 	workerDone chan struct{}
 }
 
-// NewService creates a service with a single FIFO worker goroutine.
-func NewService(runner Runner) *Service {
+// NewService creates a service with a single FIFO worker goroutine. The voice
+// store, when non-nil, persists spoken turns for the voice chat endpoints.
+func NewService(runner Runner, voice *voicestore.Store) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	service := &Service{
 		runner:     runner,
+		voice:      voice,
 		tasks:      make(map[string]*taskRecord),
 		wake:       make(chan struct{}, 1),
 		ctx:        ctx,
@@ -59,6 +66,34 @@ func (s *Service) signalWake() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// SetPublisher installs the event publisher used to forward task lifecycle
+// events to the live room. Safe to call before the worker starts.
+func (s *Service) SetPublisher(publisher EventPublisher) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publisher = publisher
+}
+
+// SetDialogs installs the dialog coordinator that answers interactive OMP
+// dialogs. Safe to call before the worker starts.
+func (s *Service) SetDialogs(dialogs *DialogCoordinator) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dialogs = dialogs
+}
+
+// publishEvent forwards the just-recorded event. The caller holds s.mu, so the
+// publisher and task fields are read without re-locking.
+func (s *Service) publishEvent(record *taskRecord) {
+	publisher := s.publisher
+	if publisher == nil {
+		return
+	}
+	chatID := record.task.ChatID
+	event := record.events[len(record.events)-1]
+	go publisher.Publish(chatID, event)
 }
 
 // CreateTask validates and enqueues a new task.
@@ -184,6 +219,7 @@ func (s *Service) recordEventLocked(record *taskRecord) {
 	})
 	close(record.notify)
 	record.notify = make(chan struct{})
+	s.publishEvent(record)
 }
 
 func (s *Service) finishLocked(record *taskRecord, state State, result, errText string) bool {
@@ -248,9 +284,14 @@ func (s *Service) runTask(record *taskRecord) {
 	record.cancel = cancel
 	chatID := record.task.ChatID
 	prompt := record.task.Prompt
+	task := cloneTask(record.task)
+	dialogs := s.dialogs
 	s.recordEventLocked(record)
 	s.mu.Unlock()
 
+	if dialogs != nil {
+		dialogs.SetContext(chatID, task)
+	}
 	if err := s.runner.BeginCall(chatID); err != nil {
 		cancel()
 		s.failTask(record, err)

@@ -18,12 +18,12 @@ from livekit.agents.llm import ChatContext, ToolFlag
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import openai, silero
 
-from . import voice_memory
 from .config import Settings
 from .worker_client import WorkerClient, WorkerError
 
 logger = logging.getLogger("livekit-omp")
 VOICE_EVENT_TOPIC = "omp.voice"
+TASK_EVENT_TOPIC = "omp.task"
 
 VOICE_INSTRUCTIONS = """You are a fast, natural voice assistant with a background OMP worker on the user's machine.
 Answer ordinary conversation and quick questions yourself immediately.
@@ -136,6 +136,46 @@ class VoiceAgent(Agent):
         if accepted:
             return "Sent that guidance to the background task."
         return "The background task could not accept steering right now."
+
+    @function_tool()
+    async def omp_history(self, ctx: RunContext, limit: int = 5) -> str:
+        """Recall the recent spoken turns of this conversation from the voice store.
+
+        Args:
+            limit: How many recent turns to recall (default 5).
+        """
+        try:
+            turns = await self.worker.voice_turns(self.chat_id, limit)
+        except WorkerError:
+            return "I could not reach the conversation history just now."
+        if not turns:
+            return "There is no earlier history for this conversation."
+        lines = [f"{t.get('role', '?')}: {t.get('text', '')}" for t in turns if t.get("text")]
+        return "Recent history: " + "; ".join(lines)
+
+    @function_tool()
+    async def omp_status(self, ctx: RunContext) -> str:
+        """Check the state and latest result of the background OMP task for this conversation.
+
+        Returns a short spoken status: whether a task is running, and if it has
+        finished, what it produced or why it failed.
+        """
+        task_id = self._active_task_id
+        if not task_id:
+            return "There is no background task running right now."
+        try:
+            task = await self.worker.get_task(task_id)
+        except WorkerError:
+            return "I could not reach the background task just now."
+        state = task.get("state", "unknown")
+        if state == "completed":
+            result = (task.get("result") or "").strip()
+            return f"The background task finished. {result}"
+        if state == "failed":
+            return f"The background task failed. {(task.get('error') or '').strip()}"
+        if state == "cancelled":
+            return "The background task was cancelled."
+        return "The background task is still running."
 
 
 class OverlapRouter:
@@ -313,17 +353,33 @@ def build_session(settings: Settings) -> AgentSession:
     )
 
 
-def _voice_turns(agent: VoiceAgent) -> list[tuple[str, str]]:
-    """Return the spoken (role, text) turns currently in the agent's chat context."""
-    turns: list[tuple[str, str]] = []
-    for item in agent.chat_ctx.items:
-        role = getattr(item, "role", "")
-        if role not in ("user", "assistant"):
-            continue
-        text = (getattr(item, "text_content", None) or "").strip()
-        if text:
-            turns.append((role, text))
-    return turns
+async def announce_dialog(session: AgentSession, prompt: str) -> None:
+    """Speak an OMP dialog that needs a decision so the user can answer."""
+    text = prompt.strip() or "OMP needs a decision."
+    try:
+        await session.say(f"OMP needs a decision. {text}", allow_interruptions=True)
+    except RuntimeError:
+        logger.warning("dialog announcement skipped")
+
+
+async def announce_task_event(session: AgentSession, event: dict) -> None:
+    """Speak a short announcement when an OMP task reaches a notable state."""
+    task = event.get("task") or {}
+    state = task.get("state", "")
+    try:
+        if state == "completed":
+            result = (task.get("result") or "").strip()
+            await session.say(
+                f"The background task finished. {result}", allow_interruptions=True
+            )
+        elif state == "failed":
+            error = (task.get("error") or "").strip()
+            await session.say(
+                f"The background task failed. {error}", allow_interruptions=True
+            )
+    except RuntimeError:
+        # Session not running yet, or AMD holding speech; drop the announcement.
+        logger.warning("task event announcement skipped state=%s", state)
 
 
 async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
@@ -336,20 +392,74 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
         settings.worker_url,
         poll_interval=settings.worker_poll_interval,
     )
+    pending_dialog: dict[str, str | None] = {"id": None}
+    pending_appends: set[asyncio.Task] = set()
+
+    def track_append(role: str, text: str) -> None:
+        task = asyncio.create_task(worker.append_voice_turn(chat_id, role, text))
+        pending_appends.add(task)
+        task.add_done_callback(pending_appends.discard)
+
+    async def flush_appends() -> None:
+        if pending_appends:
+            await asyncio.gather(*pending_appends, return_exceptions=True)
+
+    # Flush spoken turns before the aiohttp session closes, so the final
+    # assistant turn is never lost.
+    ctx.add_shutdown_callback(flush_appends)
     ctx.add_shutdown_callback(worker.close)
 
     seeded = ChatContext.empty()
-    for role, text in voice_memory.load(chat_id):
-        seeded.add_message(role=role, content=text)
+    try:
+        for turn in await worker.voice_turns(chat_id):
+            role = turn.get("role", "")
+            text = turn.get("text", "")
+            if role in ("user", "assistant") and text:
+                seeded.add_message(role=role, content=text)
+    except WorkerError:
+        logger.warning("voice seed failed chat_id=%s", chat_id, exc_info=True)
     agent = VoiceAgent(chat_id, worker, chat_ctx=seeded)
     session = build_session(settings)
     OverlapRouter(session, agent, worker)  # subscribes overlap handlers to the session
     publisher = register_voice_events(session, ctx.room)
 
+    @ctx.room.on("data_received")
+    def on_task_event(packet) -> None:
+        # The worker pushes OMP task lifecycle events here so the agent learns
+        # about finished tasks and turns needing a decision without polling.
+        if getattr(packet, "topic", "") != TASK_EVENT_TOPIC:
+            return
+        try:
+            event = json.loads(packet.payload)
+        except Exception:
+            return
+        if event.get("type") != "task_event":
+            return
+        if event.get("kind") == "needs_input":
+            dialog = event.get("dialog") or {}
+            pending_dialog["id"] = dialog.get("id")
+            asyncio.create_task(announce_dialog(session, dialog.get("prompt") or ""))
+        else:
+            asyncio.create_task(announce_task_event(session, event))
+
+    @session.on("conversation_item_added")
+    def on_item(event) -> None:
+        # Persist every committed spoken turn as it happens, so a dropped call
+        # never loses what was already said.
+        item = getattr(event, "item", None)
+        role = getattr(item, "role", "")
+        text = (getattr(item, "text_content", None) or "").strip()
+        if role in ("user", "assistant") and text:
+            track_append(role, text)
+        # The next user utterance answers a pending OMP dialog.
+        if role == "user" and text and pending_dialog["id"]:
+            request_id = pending_dialog["id"]
+            pending_dialog["id"] = None
+            asyncio.create_task(worker.answer_dialog(request_id, text))
+
     @session.on("close")
     def on_session_close(event) -> None:
         publisher.cancel()
-        voice_memory.save(chat_id, _voice_turns(agent))
         reason = getattr(event, "reason", "session closed")
         logger.info("LiveKit voice agent session closed reason=%s chat_id=%s", reason, chat_id)
         ctx.shutdown(reason=f"session closed: {reason}")

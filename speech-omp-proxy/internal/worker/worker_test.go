@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"speech-omp-proxy/internal/voicestore"
 )
 
 type fakeRunner struct {
@@ -78,7 +81,7 @@ func (f *fakeRunner) snapshot() (begins, ends, steers []string, completes [][]st
 
 func newTestServer(t *testing.T, runner Runner) (*Service, *httptest.Server) {
 	t.Helper()
-	service := NewService(runner)
+	service := NewService(runner, nil)
 	server := httptest.NewServer(service)
 	t.Cleanup(func() {
 		server.Close()
@@ -542,7 +545,7 @@ func TestGracefulShutdownCancelsOutstandingTasks(t *testing.T) {
 			return "", ctx.Err()
 		},
 	}
-	service := NewService(runner)
+	service := NewService(runner, nil)
 	first, err := service.CreateTask("chat-shutdown", "first")
 	if err != nil {
 		t.Fatalf("CreateTask() error = %v", err)
@@ -571,5 +574,56 @@ func TestGracefulShutdownCancelsOutstandingTasks(t *testing.T) {
 	}
 	if _, err := service.CreateTask("chat-shutdown", "third"); err != ErrClosed {
 		t.Fatalf("CreateTask after shutdown error = %v, want ErrClosed", err)
+	}
+}
+
+func TestVoiceTurnsRoutes(t *testing.T) {
+	store, err := voicestore.Open(filepath.Join(t.TempDir(), "voice.db"))
+	if err != nil {
+		t.Fatalf("Open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	service := NewService(&fakeRunner{}, store)
+	server := httptest.NewServer(service)
+	t.Cleanup(server.Close)
+
+	// Append a user turn and an assistant turn.
+	for _, turn := range []struct{ role, text string }{
+		{"user", "what is the status"},
+		{"assistant", "all green"},
+	} {
+		body := `{"chat_id":"chat-9","role":"` + turn.role + `","text":"` + turn.text + `"}`
+		resp, err := http.Post(server.URL+"/v1/voice/turns", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("Post turn: %v", err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("Post status = %d, want %d", resp.StatusCode, http.StatusAccepted)
+		}
+	}
+
+	// Read them back in chronological order.
+	resp, err := http.Get(server.URL + "/v1/voice/turns?chat_id=chat-9")
+	if err != nil {
+		t.Fatalf("Get turns: %v", err)
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		ChatID string `json:"chat_id"`
+		Turns  []struct {
+			Role string `json:"role"`
+			Text string `json:"text"`
+		} `json:"turns"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if payload.ChatID != "chat-9" || len(payload.Turns) != 2 {
+		t.Fatalf("payload = %+v, want chat-9 with 2 turns", payload)
+	}
+	if payload.Turns[0].Role != "user" || payload.Turns[1].Role != "assistant" {
+		t.Errorf("turn order = %v, %v, want user then assistant", payload.Turns[0], payload.Turns[1])
 	}
 }

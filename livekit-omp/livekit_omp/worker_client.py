@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import aiohttp
+
+logger = logging.getLogger("livekit-omp.worker")
 
 
 class WorkerError(RuntimeError):
@@ -103,3 +106,30 @@ class WorkerClient:
             cancel = asyncio.create_task(self.cancel_task(task_id))
             await asyncio.shield(cancel)
             raise
+    async def voice_turns(self, chat_id: str, limit: int = 10) -> list[dict[str, str]]:
+        """Return the most recent spoken turns for a chat, oldest first."""
+        status, body = await self._request_json(
+            "GET", f"/v1/voice/turns?chat_id={chat_id}&limit={limit}"
+        )
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"voice turns failed ({status}): {body}")
+        turns = body.get("turns")
+        return turns if isinstance(turns, list) else []
+
+    async def append_voice_turn(self, chat_id: str, role: str, text: str) -> None:
+        """Persist one spoken turn for a chat. Best-effort: never raises."""
+        try:
+            status, body = await self._request_json(
+                "POST", "/v1/voice/turns", {"chat_id": chat_id, "role": role, "text": text}
+            )
+            if status not in (200, 202):
+                logger.warning("append voice turn failed (%s): %s", status, body)
+        except Exception as exc:
+            logger.warning("append voice turn error: %s", exc)
+
+    async def answer_dialog(self, request_id: str, value: str, cancelled: bool = False) -> bool:
+        """Answer a pending OMP dialog. Returns whether the id was still pending."""
+        status, body = await self._request_json(
+            "POST", f"/v1/dialogs/{request_id}", {"cancelled": cancelled, "value": value}
+        )
+        return status == 200
