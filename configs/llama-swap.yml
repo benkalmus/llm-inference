@@ -73,17 +73,18 @@ models:
       max_tokens: 10000
 
   # ---------------------------------------------------------------
-  # Qwen4-35B-A3B-Unbound v1.1 (llama.cpp Vulkan) - RCO-IQ3_S (15.47 GiB) + shared IQ4_NL PLE
+  # Qwen4-35B-A3B-Unbound v2.0 (llama.cpp Vulkan) - RCO-IQ3_S (15.47 GiB) + paired IQ4_NL engram (10.73 GiB)
   # 393,216 (384K) context: ~14.45 GiB weights + ~2.64 GiB q4_0 KV + ~1.40 GiB MTP/buf + ~1.5 GiB desktop ~ 20.0 GiB VRAM.
+  # Sampling: upstream Qwen4 thinking defaults (temp 1.0, top_p 0.95, top_k 20, min_p 0.0, presence 0.0, repeat 1.0).
   # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF
   # ---------------------------------------------------------------
   "qwen4-unbound-llamacpp":
     cmd: >
       ${vulkan-server-master}
       --port ${PORT} --host 127.0.0.1
-      -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
-      --ple /mnt/ct-nvme/llm-models/qwen4-unbound-strata/Qwen4-35B-A3B-PLE-Q4.gguf
-      --mmproj /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/mmproj-BF16.gguf
+      -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/v2.0/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
+      --ple /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/v2.0/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00002-of-00002.gguf
+      --mmproj /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/v2.0/mmproj-BF16.gguf
       --no-mmproj-offload
       --ctx-size ${ctx-size-long}
       -ngl 99 --swa-full --jinja --flash-attn on --reasoning-preserve
@@ -91,12 +92,12 @@ models:
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       ${mtp-flags}
-      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.5 --repeat-last-n 512
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --repeat-last-n 512
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
     aliases:
       - "qwen4-llamacpp"
-    name: Qwen4 35B-A3B Unbound v1.1 (llama.cpp, vision)
+    name: Qwen4 35B A3B Unbound v2.0 (llama.cpp, vision)
     capabilities:
       in: [text, image]
       out: [text]
@@ -107,7 +108,7 @@ models:
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
 
   # ---------------------------------------------------------------
-  # Qwen4-35B-A3B-Unbound v1.1 (llama.cpp Vulkan, text only) - same weights, no --mmproj.
+  # Qwen4-35B-A3B-Unbound v2.0 (llama.cpp Vulkan, text only) - same weights, no --mmproj.
   # 393,216 (384K) context: 409,600+ failed llama.cpp's VRAM fit on this card, so the
   # text twin matches the vision entry's context and only drops the vision projector.
   # ---------------------------------------------------------------
@@ -115,18 +116,18 @@ models:
     cmd: >
       ${vulkan-server-master}
       --port ${PORT} --host 127.0.0.1
-      -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
-      --ple /mnt/ct-nvme/llm-models/qwen4-unbound-strata/Qwen4-35B-A3B-PLE-Q4.gguf
+      -m /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/v2.0/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00001-of-00002.gguf
+      --ple /mnt/ct-nvme/llm-models/qwen4-unbound-gguf/v2.0/RCO-IQ3_S/Qwen4-35B-A3B-Unbound-RCO-IQ3_S-00002-of-00002.gguf
       --ctx-size ${ctx-size-long}
       -ngl 99 --swa-full --jinja --flash-attn on --reasoning-preserve
       --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU
       --cache-ram 8192 --ctx-checkpoints 32
       ${kv-q4}
       ${mtp-flags}
-      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.5 --repeat-last-n 512
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0.0 --presence-penalty 0.0 --repeat-last-n 512
       --repeat-penalty 1.0
     proxy: http://127.0.0.1:${PORT}
-    name: Qwen4 35B-A3B Unbound v1.1 (llama.cpp, text)
+    name: Qwen4 35B A3B Unbound v2.0 (llama.cpp, text)
     capabilities:
       in: [text]
       out: [text]
@@ -137,7 +138,7 @@ models:
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
 
   # ---------------------------------------------------------------
-  # Qwen4-35B-A3B-Unbound v1.1 (Strata HIP main engine) - Balanced pack + PLE-Q4 + MTP
+  # Qwen4-35B-A3B-Unbound v2.0 (Strata HIP main engine) - Balanced pack + PLE-Q4 + MTP
   # 317,440 (310K) context with int8 elastic KV and OpenCode cache protection.
   # Source: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-Strata
   # ---------------------------------------------------------------
@@ -152,12 +153,38 @@ models:
     useModelName: qwen4-35b-a3b-balanced   # Strata's build recognition requires this model_name
     aliases:
       - "qwen4-35b-a3b-balanced"
-    name: Qwen4 35B-A3B Unbound v1.1 (Strata, text)
+    name: Qwen4 35B A3B Unbound v2.0 (Strata, text)
     capabilities:
       in: [text]
       out: [text]
       tools: true
       context: 317440
+    metadata:
+      max_tokens: 32768
+      thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
+
+  # ---------------------------------------------------------------
+  # Qwen4-35B-A3B-Swift (Strata q4_lite HIP) - GSQ-RCO IQ3_S (15.11 GB GPU) + IQ4_NL engram + blk.40 MTP
+  # Test entry: 262,144 (256K) context, int8 KV, vram reserve 3600 MiB for TTS/STT.
+  # Source: https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF
+  # ---------------------------------------------------------------
+  "qwen4-swift-strata":
+    cmd: >
+      ${strata-py} ${strata-server}
+      --engine strata
+      --config /mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-swift.json
+      --port ${PORT} --host 127.0.0.1
+      --no-api-key
+    proxy: http://127.0.0.1:${PORT}
+    useModelName: qwen4-35b-a3b-ukisai-gsq-rco-iq3_s   # Strata config model_name
+    aliases:
+      - "qwen4-swift"
+    name: Qwen4 35B A3B Swift (Strata, text)
+    capabilities:
+      in: [text]
+      out: [text]
+      tools: true
+      context: 262144
     metadata:
       max_tokens: 32768
       thinking: { mode: effort, efforts: [minimal, low, medium, high], defaultLevel: high }
@@ -525,6 +552,7 @@ matrix:
     q: qwen4-unbound-llamacpp
     qt: qwen4-unbound-llamacpp-text
     qs: qwen4-unbound-strata
+    sws: qwen4-swift-strata
     i: inkling2mini-llamacpp
     it: inkling2mini-llamacpp-text
     t: tess-4.5-llamacpp
@@ -540,7 +568,7 @@ matrix:
     tts: "Qwen3-TTS-12Hz-1.7B-CustomVoice"
     stt: "cohere-transcribe-2.0"
   sets:
-    llms: "o | q | qt | qs | i | it | t | tt | ts | tst | mg | mgl | f | fp | i2"
+    llms: "o | q | qt | qs | sws | i | it | t | tt | ts | tst | mg | mgl | f | fp | i2"
     speech: "tts & stt"
     # VRAM measured 2026-12-26: TTS+STT = 2.75 GB, 4B advisor = 3.64 GB (32K ctx).
     # Every LLM leaves room for TTS+STT (tightest: qwen4-unbound-llamacpp 2.93 GB free).
