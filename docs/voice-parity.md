@@ -111,7 +111,11 @@ Tracked in TODO.md under "ChatGPT realtime voice parity gaps".
 - Progressive audio streaming from the LLM: the conversational LLM is text-only via
   OpenRouter; TTS synthesizes per sentence.
 - Latency tuning to plateau: the harness measures send-to-first-audio; the fake-speech
-  baseline is median ~1.3s, dominated by the OpenRouter LLM round trip.
+  baseline is median ~1.3s, dominated by the OpenRouter LLM round trip. The real
+  STT/TTS pipeline answers end to end (first response ~0.8s); repeated-identical-clip
+  measurement is limited because the real STT segments the clip and the agent skips
+  replies that overlap its in-flight speech (interruption is disabled by design), so
+  the fake-speech harness stays the deterministic tuning tool.
 
 ## Implementation log
 
@@ -122,3 +126,5 @@ Tracked in TODO.md under "ChatGPT realtime voice parity gaps".
 - 2026-12-27: on-the-fly voice switching with persistence (gap 5) landed; self-reconfiguration
   runs through the existing omp_task tool, which can edit the agent's own config.
 - 2026-12-27: latency_e2e.py harness landed; fake-speech baseline median ~1.3s, p95 ~1.7s.
+- 2026-12-27: real STT/TTS pipeline confirmed end to end (first response ~0.8s); harness
+  hardened against stale audio and unmeasured iterations.
