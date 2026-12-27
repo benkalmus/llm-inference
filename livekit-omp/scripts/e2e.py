@@ -425,6 +425,22 @@ async def run_scenario(
             cancelled = await worker.cancel_task(cancel_task_id)
             result["steer_accepted"] = steer_accepted
             result["cancel_state"] = cancelled.get("state")
+
+            # Session control against the deployed worker binary: new mints a
+            # UUID, switch rebinds the chat, swap exchanges two mapped chats.
+            other_chat = f"{room}-other"
+            fresh = await worker.new_session(room)
+            if not fresh:
+                raise AssertionError("new_session returned no session id")
+            if not await worker.switch_session(room, fresh):
+                raise AssertionError("switch_session refused the fresh id")
+            await worker.new_session(other_chat)
+            if not await worker.swap_session(room, other_chat):
+                raise AssertionError("swap_session refused two mapped chats")
+            mapping = await worker.sessions()
+            if mapping.get(other_chat) != fresh or mapping.get(room) == fresh:
+                raise AssertionError(f"swap did not exchange mappings: {mapping}")
+            result["session_control"] = {"fresh": fresh, "swapped": True}
         finally:
             await worker.close()
     finally:
