@@ -23,6 +23,7 @@ class Settings:
     tts_response_format: str = "wav"
     tts_sample_rate: int = 24000
     worker_poll_interval: float = 0.25
+    max_chat_items: int = 60
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,4 +47,5 @@ class Settings:
             tts_response_format=os.getenv("OMP_VOICE_TTS_RESPONSE_FORMAT", "wav"),
             tts_sample_rate=int(os.getenv("OMP_VOICE_TTS_SAMPLE_RATE", "24000")),
             worker_poll_interval=float(os.getenv("OMP_WORKER_POLL_INTERVAL", "0.25")),
+            max_chat_items=int(os.getenv("OMP_VOICE_MAX_CHAT_ITEMS", "60")),
         )

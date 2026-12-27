@@ -3,9 +3,20 @@ from __future__ import annotations
 import asyncio
 import unittest
 
-from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command
+from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command, trim_chat_ctx
 from livekit_omp.echo_guard import EchoGuard
 from livekit_omp.worker_client import WorkerError
+
+
+class FakeItem:
+    def __init__(self, role: str, text: str) -> None:
+        self.role = role
+        self.text_content = text
+
+
+class FakeChatCtx:
+    def __init__(self, items: list) -> None:
+        self.items = items
 
 
 class FakeContext:
@@ -67,6 +78,30 @@ class FakeWorker:
 
     async def sessions(self) -> dict[str, str]:
         return {"chat-1": "sess-1"}
+
+
+class TestTrimChatCtx(unittest.TestCase):
+    def test_no_trim_under_bound(self):
+        ctx = FakeChatCtx([FakeItem("user", "a"), FakeItem("assistant", "b")])
+        self.assertEqual(trim_chat_ctx(ctx, 5), 0)
+        self.assertEqual(len(ctx.items), 2)
+
+    def test_drops_oldest_conversation_items(self):
+        items = [FakeItem("user", str(i)) for i in range(10)]
+        ctx = FakeChatCtx(items)
+        dropped = trim_chat_ctx(ctx, 4)
+        self.assertEqual(dropped, 6)
+        self.assertEqual(len(ctx.items), 4)
+        self.assertEqual([i.text_content for i in ctx.items], ["6", "7", "8", "9"])
+
+    def test_preserves_leading_system_items(self):
+        items = [FakeItem("system", "rules")] + [FakeItem("user", str(i)) for i in range(8)]
+        ctx = FakeChatCtx(items)
+        dropped = trim_chat_ctx(ctx, 3)
+        self.assertEqual(dropped, 5)
+        self.assertEqual(ctx.items[0].role, "system")
+        self.assertEqual(len(ctx.items), 4)
+        self.assertEqual([i.text_content for i in ctx.items[1:]], ["5", "6", "7"])
 
 
 class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):

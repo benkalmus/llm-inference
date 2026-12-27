@@ -72,6 +72,27 @@ def is_stop_command(text: str) -> bool:
     return False
 
 
+def trim_chat_ctx(chat_ctx, max_items: int) -> int:
+    """Drop the oldest conversation items so the prompt stays under max_items.
+
+    Leading system items are preserved. The voice store remains the durable
+    record, so trimming only bounds the LLM prompt, never the history. Returns
+    the number of items dropped.
+    """
+    items = chat_ctx.items
+    if len(items) <= max_items:
+        return 0
+    start = 0
+    while start < len(items) and getattr(items[start], "role", "") == "system":
+        start += 1
+    conversation = items[start:]
+    if len(conversation) <= max_items:
+        return 0
+    drop = len(conversation) - max_items
+    chat_ctx.items = items[:start] + conversation[drop:]
+    return drop
+
+
 ASYNC_TOOL_HANDLING = {
     "async_options": {
         "reply_maybe_covered_template": (
@@ -570,6 +591,7 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
         # never loses what was already said. The assistant's latest text is the
         # echo reference; user text that echoes it is dropped, and a mixed turn
         # is stored as just the user remainder.
+        trim_chat_ctx(agent.chat_ctx, settings.max_chat_items)
         item = getattr(event, "item", None)
         role = getattr(item, "role", "")
         text = (getattr(item, "text_content", None) or "").strip()

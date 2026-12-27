@@ -111,4 +111,7 @@ turn taking and already handles echo, backchannels, and stop words.
 
 ## Implementation log
 
-- 2026-12-27: parity analysis written; TTS intentionality (ContextTTS) next.
+- 2026-12-27: parity analysis written.
+- 2026-12-27: ContextTTS per-utterance delivery instructions (gap 1) landed.
+- 2026-12-27: session new/switch/swap control across worker and agent (gap 3) landed.
+- 2026-12-27: rolling-window chat context trim under a configurable item bound (gap 4) landed.
