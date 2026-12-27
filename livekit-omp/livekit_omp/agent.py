@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import re
+import urllib.request
 from pathlib import Path
 
 from livekit.agents import (
@@ -574,11 +575,87 @@ async def announce_task_event(session: AgentSession, event: dict) -> None:
         logger.warning("task event announcement skipped state=%s", state)
 
 
+def _multipart_audio(model: str, pcm: bytes) -> tuple[bytes, str]:
+    """Build a multipart/form-data body carrying one WAV clip for transcription."""
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(pcm)
+    audio = buffer.getvalue()
+    boundary = "----livekitompwarm"
+    parts = [
+        f"--{boundary}\r\n".encode(),
+        f'Content-Disposition: form-data; name="model"\r\n\r\n{model}\r\n'.encode(),
+        f"--{boundary}\r\n".encode(),
+        f'Content-Disposition: form-data; name="file"; filename="warm.wav"\r\n'.encode(),
+        b"Content-Type: audio/wav\r\n\r\n",
+        audio,
+        f"\r\n--{boundary}--\r\n".encode(),
+    ]
+    body = b"".join(parts)
+    return body, f"multipart/form-data; boundary={boundary}"
+
+
+async def warm_models(settings: Settings) -> None:
+    """Load the STT and TTS models before the first spoken turn.
+
+    llama-swap evicts idle models after the global TTL, so a cold call pays a
+    multi-second model load on the first utterance. Warming at startup keeps the
+    first turn fast; the TTL then holds the models for the life of the call.
+    """
+    # A silent WAV transcription loads the STT model; GET /v1/models only lists.
+    stt_body = _multipart_audio(settings.stt_model, b"\x00" * 3200)
+    stt_request = urllib.request.Request(
+        f"{settings.stt_base_url}/audio/transcriptions",
+        data=stt_body,
+        headers={"Content-Type": stt_body.content_type},
+        method="POST",
+    )
+    tts_payload = json.dumps(
+        {
+            "model": settings.tts_model,
+            "voice": settings.tts_voice,
+            "input": "warming",
+            "response_format": "wav",
+        }
+    ).encode()
+    tts_request = urllib.request.Request(
+        f"{settings.tts_base_url}/audio/speech",
+        data=tts_payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    async def warm(name: str, request: urllib.request.Request) -> None:
+        def send() -> None:
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    response.read()
+            except Exception as exc:
+                logger.warning("warm %s failed: %s", name, exc)
+
+        await asyncio.to_thread(send)
+        logger.info("warmed %s model", name)
+
+    await asyncio.gather(
+        warm("stt", stt_request),
+        warm("tts", tts_request),
+    )
+
+
 async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     settings = settings or Settings.from_env()
     chat_id = ctx.room.name
     logger.info("starting LiveKit voice agent chat_id=%s", chat_id)
     await ctx.connect()
+    # Warm after joining so the client sees the agent immediately; the warm
+    # runs while the first utterance is still being captured.
+    asyncio.create_task(warm_models(settings))
 
     worker = WorkerClient(
         settings.worker_url,
