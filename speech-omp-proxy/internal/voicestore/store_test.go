@@ -67,6 +67,48 @@ func TestRecentLimitsAndIsolatesChats(t *testing.T) {
 	}
 }
 
+func TestSearchFindsTurnsAcrossChats(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "voice.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	if err := store.Append("chat-1", "assistant", "the answer is zebra"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := store.Append("chat-2", "user", "zebra again"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := store.Append("chat-1", "user", "unrelated"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	all, err := store.Search("zebra", "", 10)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("want 2 matches, got %d", len(all))
+	}
+
+	onlyChat1, err := store.Search("zebra", "chat-1", 10)
+	if err != nil {
+		t.Fatalf("Search chat-1: %v", err)
+	}
+	if len(onlyChat1) != 1 || onlyChat1[0].ChatID != "chat-1" {
+		t.Errorf("chat-1 search = %+v, want one chat-1 match", onlyChat1)
+	}
+
+	none, err := store.Search("nothing", "", 10)
+	if err != nil {
+		t.Fatalf("Search none: %v", err)
+	}
+	if len(none) != 0 {
+		t.Errorf("want no matches, got %d", len(none))
+	}
+}
+
 func TestAppendRejectsBadRole(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "voice.db"))
 	if err != nil {

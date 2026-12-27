@@ -43,6 +43,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
 	case path == "/v1/voice/turns":
 		s.handleVoiceTurns(w, r)
+	case path == "/v1/voice/search":
+		s.handleVoiceSearch(w, r)
+	case path == "/v1/sessions":
+		s.handleSessions(w, r)
 	case strings.HasPrefix(path, "/v1/dialogs/"):
 		s.handleDialogAnswer(w, r, strings.TrimPrefix(path, "/v1/dialogs/"))
 	default:
@@ -129,6 +133,48 @@ func (s *Service) handleVoiceTurns(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
+}
+
+// handleVoiceSearch searches the voice store for turns matching a query.
+func (s *Service) handleVoiceSearch(w http.ResponseWriter, r *http.Request) {
+	if s.voice == nil {
+		writeError(w, http.StatusServiceUnavailable, "voice store disabled")
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	query := r.URL.Query().Get("q")
+	chatID := r.URL.Query().Get("chat_id")
+	limit := 10
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		var err error
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit <= 0 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+	}
+	turns, err := s.voice.Search(query, chatID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"query": query, "turns": turns})
+}
+
+// handleSessions lists the chat-to-OMP-session mapping.
+func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
+	if s.sessions == nil {
+		writeError(w, http.StatusServiceUnavailable, "session store disabled")
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": s.sessions.All()})
 }
 
 func (s *Service) handleTaskRoute(w http.ResponseWriter, r *http.Request, rest string) {

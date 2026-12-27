@@ -12,7 +12,7 @@ Core backend for a conversational voice agent with asynchronous OMP tool work. T
 
 ## Components
 
-- `livekit-omp/livekit_omp/agent.py`: LiveKit Agents process. Conversational LLM `anthropic/claude-haiku-5.5` (env `OMP_VOICE_LLM_MODEL`), local Cohere STT and Qwen3-TTS through the OpenAI-compatible plugins, Silero VAD with a 0.4 s tail and 1.0 s AEC warmup, and async OMP tools (`omp_task`, `cancel_omp_task`, `steer_omp_task`, `omp_history`, `omp_status`). An `OverlapRouter` force-interrupts on stop keywords, steers a live task, and queues capped asides for everything else.
+- `livekit-omp/livekit_omp/agent.py`: LiveKit Agents process. Conversational LLM `anthropic/claude-haiku-5.5` (env `OMP_VOICE_LLM_MODEL`), local Cohere STT and Qwen3-TTS through the OpenAI-compatible plugins, Silero VAD with a 0.4 s tail and 1.0 s AEC warmup, and async OMP tools (`omp_task`, `cancel_omp_task`, `steer_omp_task`, `omp_history`, `omp_status`, `omp_sessions`, `omp_search`, `omp_transcript`). An `OverlapRouter` force-interrupts on stop keywords, steers a live task, and queues capped asides for everything else.
 - `speech-omp-proxy/cmd/voice-omp-worker`: Go HTTP worker wrapping `internal/ompagent`, `internal/worker`, and `internal/voicestore`. It owns the SQLite voice-turn store, publishes `omp.task` events over LiveKit data, and coordinates needs-input dialogs. The worker is Go; the LiveKit Agents SDK requires Python, so the thin agent process uses Python.
 - `livekit-omp/scripts/audio_client.py`: Python LiveKit RTC client used by the e2e harness.
 - `speech-omp-proxy/cmd/livekit-bridge`: Go bridge that accepts Open WebUI's OpenAI Realtime WebSocket API and joins the LiveKit room named by `X-OpenWebUI-Chat-Id`. It also exposes `/livekit/token` on `--token-listen` for direct LiveKit clients.
@@ -26,7 +26,9 @@ Core backend for a conversational voice agent with asynchronous OMP tool work. T
 
 **Needs-input dialogs.** When OMP raises an interactive dialog mid-turn, the worker publishes it as a `needs_input` event, the agent announces "OMP needs a decision. …", and the user's next utterance is routed back through `POST /v1/dialogs/{id}`. The dialog blocks up to five minutes, then cancels. Passive UI methods (notify, setStatus, and similar) are ignored.
 
-**Worker HTTP API** (default `127.0.0.1:8770`): `POST /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel`, `POST /v1/tasks/{id}/steer`, `GET /v1/tasks/{id}/events` (SSE), `POST/GET /v1/voice/turns`, `POST /v1/dialogs/{id}`, `GET /health`.
+**Worker HTTP API** (default `127.0.0.1:8770`): `POST /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel`, `POST /v1/tasks/{id}/steer`, `GET /v1/tasks/{id}/events` (SSE), `POST/GET /v1/voice/turns`, `GET /v1/voice/search`, `GET /v1/sessions`, `POST /v1/dialogs/{id}`, `GET /health`.
+
+**In-the-loop read tools.** The conversational model can recall past conversations without leaving the call: `omp_sessions` lists the chat-to-session map, `omp_search` searches spoken turns across chats, and `omp_transcript` reads a conversation's transcript from the voice store. `omp_history` reads the current chat's recent turns.
 
 ## Open WebUI / Conduit bridge
 

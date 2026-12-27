@@ -76,6 +76,17 @@ func (s *SessionStore) Lookup(chatID string) (string, bool) {
 	return id, found
 }
 
+// All returns a copy of every chat-to-session mapping currently stored.
+func (s *SessionStore) All() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.sessions))
+	for chatID, sessionID := range s.sessions {
+		out[chatID] = sessionID
+	}
+	return out
+}
+
 // Bind stores a chat-to-session mapping, refusing to replace an existing mapping.
 func (s *SessionStore) Bind(chatID, sessionID string) error {
 	chatID = strings.TrimSpace(chatID)

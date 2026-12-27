@@ -116,6 +116,25 @@ class WorkerClient:
         turns = body.get("turns")
         return turns if isinstance(turns, list) else []
 
+    async def sessions(self) -> dict[str, str]:
+        """Return the chat-to-OMP-session mapping known to the worker."""
+        status, body = await self._request_json("GET", "/v1/sessions")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"sessions failed ({status}): {body}")
+        mapping = body.get("sessions")
+        return mapping if isinstance(mapping, dict) else {}
+
+    async def search_voice(self, query: str, chat_id: str = "", limit: int = 10) -> list[dict[str, Any]]:
+        """Search spoken turns across chats (or one chat) for a query."""
+        params = f"q={query}&limit={limit}"
+        if chat_id:
+            params += f"&chat_id={chat_id}"
+        status, body = await self._request_json("GET", f"/v1/voice/search?{params}")
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"voice search failed ({status}): {body}")
+        turns = body.get("turns")
+        return turns if isinstance(turns, list) else []
+
     async def append_voice_turn(self, chat_id: str, role: str, text: str) -> None:
         """Persist one spoken turn for a chat. Best-effort: never raises."""
         try:

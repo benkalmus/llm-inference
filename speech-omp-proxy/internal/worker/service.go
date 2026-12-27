@@ -19,6 +19,11 @@ type Runner interface {
 	Steer(ctx context.Context, message string) (bool, error)
 }
 
+// SessionLister exposes the chat-to-session mapping for the sessions endpoint.
+type SessionLister interface {
+	All() map[string]string
+}
+
 type taskRecord struct {
 	task   Task
 	events []Event
@@ -33,6 +38,7 @@ type Service struct {
 	voice     *voicestore.Store
 	publisher EventPublisher
 	dialogs   *DialogCoordinator
+	sessions  SessionLister
 
 	mu         sync.Mutex
 	tasks      map[string]*taskRecord
@@ -82,6 +88,14 @@ func (s *Service) SetDialogs(dialogs *DialogCoordinator) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dialogs = dialogs
+}
+
+// SetSessions installs the chat-to-session lister used by the sessions
+// endpoint. Safe to call before the worker starts.
+func (s *Service) SetSessions(sessions SessionLister) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = sessions
 }
 
 // publishEvent forwards the just-recorded event. The caller holds s.mu, so the

@@ -177,6 +177,56 @@ class VoiceAgent(Agent):
             return "The background task was cancelled."
         return "The background task is still running."
 
+    @function_tool()
+    async def omp_sessions(self, ctx: RunContext) -> str:
+        """List the OMP sessions this voice worker knows about, one per chat.
+
+        Returns a short spoken list of chat ids and their mapped session ids.
+        """
+        try:
+            mapping = await self.worker.sessions()
+        except WorkerError:
+            return "I could not reach the session list just now."
+        if not mapping:
+            return "There are no saved OMP sessions yet."
+        entries = [f"{chat} maps to {session}" for chat, session in mapping.items()]
+        return f"I know {len(entries)} sessions. " + "; ".join(entries)
+
+    @function_tool()
+    async def omp_search(self, ctx: RunContext, query: str, limit: int = 5) -> str:
+        """Search past spoken turns across conversations for a query.
+
+        Args:
+            query: The words to look for in past transcripts.
+            limit: How many matches to return (default 5).
+        """
+        try:
+            turns = await self.worker.search_voice(query, limit=limit)
+        except WorkerError:
+            return "I could not search the conversation history just now."
+        if not turns:
+            return f"I could not find anything matching {query!r}."
+        lines = [f"{t.get('role', '?')}: {t.get('text', '')}" for t in turns if t.get("text")]
+        return f"Matches for {query!r}: " + "; ".join(lines)
+
+    @function_tool()
+    async def omp_transcript(self, ctx: RunContext, chat_id: str = "", limit: int = 20) -> str:
+        """Read the transcript of a conversation from the voice store.
+
+        Args:
+            chat_id: The conversation to read; defaults to the current one.
+            limit: How many recent turns to read (default 20).
+        """
+        target = chat_id or self.chat_id
+        try:
+            turns = await self.worker.voice_turns(target, limit)
+        except WorkerError:
+            return "I could not reach the transcript just now."
+        if not turns:
+            return "There is no transcript for that conversation."
+        lines = [f"{t.get('role', '?')}: {t.get('text', '')}" for t in turns if t.get("text")]
+        return f"Transcript for {target}: " + "; ".join(lines)
+
 
 class OverlapRouter:
     """Routes user speech that overlaps agent speech instead of letting it interrupt."""

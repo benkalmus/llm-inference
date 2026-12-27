@@ -7,6 +7,7 @@ package voicestore
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -98,6 +99,56 @@ func (s *Store) Recent(chatID string, limit int) ([]Turn, error) {
 	// Query returns newest-first; callers want chronological order.
 	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
 		turns[i], turns[j] = turns[j], turns[i]
+	}
+	return turns, nil
+}
+
+// SearchTurn is a voice turn matched by Search, carrying its chat id.
+type SearchTurn struct {
+	ChatID string `json:"chat_id"`
+	Role   string `json:"role"`
+	Text   string `json:"text"`
+	TS     int64  `json:"ts"`
+}
+
+// Search returns up to limit turns whose text contains query (case-insensitive),
+// newest first, across all chats or just chatID when it is non-empty.
+func (s *Store) Search(query, chatID string, limit int) ([]SearchTurn, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+	pattern := "%" + query + "%"
+	where := ""
+	args := []any{pattern}
+	if chatID != "" {
+		where = " AND chat_id = ?"
+		args = append(args, chatID)
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(
+		`SELECT chat_id, role, text, ts FROM voice_turns WHERE text LIKE ?`+where+
+			` ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("voicestore: search: %w", err)
+	}
+	defer rows.Close()
+
+	var turns []SearchTurn
+	for rows.Next() {
+		var t SearchTurn
+		if err := rows.Scan(&t.ChatID, &t.Role, &t.Text, &t.TS); err != nil {
+			return nil, fmt.Errorf("voicestore: scan: %w", err)
+		}
+		turns = append(turns, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("voicestore: rows: %w", err)
 	}
 	return turns, nil
 }

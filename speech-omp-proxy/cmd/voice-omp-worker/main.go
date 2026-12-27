@@ -79,6 +79,7 @@ func run() error {
 		log.Printf("voice-omp-worker: publishing task events to %s topic %s", cfg.livekitURL, worker.TaskEventTopic)
 	}
 	service.SetDialogs(dialogs)
+	service.SetSessions(sessionStore)
 	server := &http.Server{
 		Addr:              cfg.listen,
 		Handler:           service,
