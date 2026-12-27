@@ -215,10 +215,17 @@ class FakeSpeechServer:
         return web.json_response({"text": text})
 
     async def _speech(self, request: web.Request) -> web.Response:
-        await request.read()
+        body = await request.read()
+        # Scale utterance length by text so a long story keeps the agent
+        # speaking long enough for mid-speech probes to land during speech.
+        try:
+            text = json.loads(body).get("input", "")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            text = ""
+        duration = min(6.0, max(0.5, len(text) / 50))
         sample_rate = 24000
         samples = bytearray()
-        for i in range(sample_rate // 2):
+        for i in range(int(sample_rate * duration)):
             sample = int(6000 * math.sin(2 * math.pi * 440 * i / sample_rate))
             samples.extend(struct.pack("<h", sample))
         with io.BytesIO() as buffer:
@@ -435,28 +442,35 @@ async def run_scenario(
 
         # Barge-in: make the agent speak a story, send quiet noise and a
         # backchannel mid-speech (neither may interrupt), then cut it off with
-        # a topic change and confirm the new topic is answered.
+        # a topic change and confirm the new topic is answered. The story is
+        # scaled to ~6s of audio, so a 2.5s wait lands both probes mid-speech.
+        # After the sequence exactly two new items may exist: the story and the
+        # France answer. A noise or backchannel reply would make it three.
         await wait_for_agent_idle(harness.agent_log)
         story_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "story.wav")
-        await asyncio.sleep(1.0)  # let the agent start speaking the story
+        await asyncio.sleep(2.5)  # agent starts speaking the scaled story
         await client.send_wav(clips_dir / "noise.wav")  # quiet noise must not interrupt
-        await asyncio.sleep(0.8)
-        noise_items = read_assistant_items(harness.agent_log)[story_start:]
-        result["noise_no_interrupt"] = len(noise_items) == 0
+        await asyncio.sleep(1)
         await client.send_wav(clips_dir / "backchannel.wav")  # "uh-huh" must not interrupt
-        await asyncio.sleep(0.8)
-        backchannel_items = read_assistant_items(harness.agent_log)[story_start:]
-        result["backchannel_no_interrupt"] = len(backchannel_items) == 0
+        await asyncio.sleep(1)
         await client.send_wav(clips_dir / "barge.wav")
         barge_audio = await client.wait_for_audio(timeout=25)
         barge_answer, _ = await wait_for_assistant_item(
             harness.agent_log, story_start, r"\bfrance\b", 25
         )
         result["barge_in_answer"] = barge_answer
+        await asyncio.sleep(1.5)  # let the story item commit settle
         story_items = read_assistant_items(harness.agent_log)[story_start:]
-        result["barge_in_story_started"] = any("cat" in t.lower() for t in story_items)
+        # The story item may be truncated by the interrupt before any keyword
+        # lands, so "started" means a non-empty item that is not the France
+        # answer exists alongside it.
+        result["barge_in_story_started"] = any(
+            t.strip() and "france" not in t.lower() for t in story_items
+        )
+        result["noise_no_interrupt"] = len(story_items) == 2
+        result["backchannel_no_interrupt"] = len(story_items) == 2
         write_wav_pcm_48k(log_dir / "barge-in-response.wav", barge_audio)
 
         job_end_count = count_log_matches(harness.server_log, "job ended")
@@ -581,6 +595,8 @@ def main() -> None:
         failures.append("running task did not accept steering")
     if "france" not in (result.get("barge_in_answer") or "").lower():
         failures.append(f"barge-in topic not answered: {result.get('barge_in_answer')!r}")
+    if not result.get("barge_in_story_started"):
+        failures.append("barge-in scenario never started the story it cut off")
     if not result.get("noise_no_interrupt"):
         failures.append("quiet noise interrupted the agent")
     if not result.get("backchannel_no_interrupt"):
