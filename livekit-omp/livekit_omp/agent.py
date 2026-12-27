@@ -14,10 +14,11 @@ from livekit.agents import (
     cli,
     function_tool,
 )
-from livekit.agents.llm import ToolFlag
+from livekit.agents.llm import ChatContext, ToolFlag
 from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import openai, silero
 
+from . import voice_memory
 from .config import Settings
 from .worker_client import WorkerClient, WorkerError
 
@@ -82,8 +83,8 @@ ASYNC_TOOL_HANDLING = {
 
 
 class VoiceAgent(Agent):
-    def __init__(self, chat_id: str, worker: WorkerClient) -> None:
-        super().__init__(instructions=VOICE_INSTRUCTIONS)
+    def __init__(self, chat_id: str, worker: WorkerClient, chat_ctx: ChatContext | None = None) -> None:
+        super().__init__(instructions=VOICE_INSTRUCTIONS, chat_ctx=chat_ctx)
         self.chat_id = chat_id
         self.worker = worker
         self._active_task_id: str | None = None
@@ -312,6 +313,19 @@ def build_session(settings: Settings) -> AgentSession:
     )
 
 
+def _voice_turns(agent: VoiceAgent) -> list[tuple[str, str]]:
+    """Return the spoken (role, text) turns currently in the agent's chat context."""
+    turns: list[tuple[str, str]] = []
+    for item in agent.chat_ctx.items:
+        role = getattr(item, "role", "")
+        if role not in ("user", "assistant"):
+            continue
+        text = (getattr(item, "text_content", None) or "").strip()
+        if text:
+            turns.append((role, text))
+    return turns
+
+
 async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     settings = settings or Settings.from_env()
     chat_id = ctx.room.name
@@ -324,7 +338,10 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     )
     ctx.add_shutdown_callback(worker.close)
 
-    agent = VoiceAgent(chat_id, worker)
+    seeded = ChatContext.empty()
+    for role, text in voice_memory.load(chat_id):
+        seeded.add_message(role=role, content=text)
+    agent = VoiceAgent(chat_id, worker, chat_ctx=seeded)
     session = build_session(settings)
     OverlapRouter(session, agent, worker)  # subscribes overlap handlers to the session
     publisher = register_voice_events(session, ctx.room)
@@ -332,6 +349,7 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     @session.on("close")
     def on_session_close(event) -> None:
         publisher.cancel()
+        voice_memory.save(chat_id, _voice_turns(agent))
         reason = getattr(event, "reason", "session closed")
         logger.info("LiveKit voice agent session closed reason=%s chat_id=%s", reason, chat_id)
         ctx.shutdown(reason=f"session closed: {reason}")
