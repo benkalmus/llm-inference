@@ -20,6 +20,7 @@ from livekit.plugins import openai, silero
 
 from .config import Settings
 from .echo_guard import EchoGuard
+from .tts_context import ContextTTS
 from .worker_client import WorkerClient, WorkerError
 
 logger = logging.getLogger("livekit-omp")
@@ -387,7 +388,9 @@ def build_session(settings: Settings) -> AgentSession:
         api_key=settings.llm_api_key,
         model=settings.llm_model,
     )
-    tts = openai.TTS(
+    # ContextTTS picks a Qwen3-TTS delivery instruction per utterance so prosody
+    # is intentional and context-driven instead of drifting at random.
+    tts = ContextTTS(
         base_url=settings.tts_base_url,
         api_key=settings.tts_api_key,
         model=settings.tts_model,
