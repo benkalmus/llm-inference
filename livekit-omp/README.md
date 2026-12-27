@@ -8,15 +8,25 @@ Core backend for a conversational voice agent with asynchronous OMP tool work. T
 - The `omp_task` tool sends `chat_id` to the Go worker.
 - The Go worker uses the existing `ompagent` session store, so a room name always resolves to the same persistent OMP session UUID.
 - The agent closes its LiveKit job and deletes the room when the linked participant disconnects, so reconnecting the same chat ID creates a fresh room and dispatches a new agent job that still resolves to the same OMP session.
-- The future Open WebUI realtime bridge will create/join a room using the Open WebUI chat ID, so it never mints room-local conversation IDs.
+- The bridge resolves the room name through a stable fallback chain: the `X-OpenWebUI-Chat-Id` header first, then a per-user id from the user-info header (`voice-user-<id>`), then a hash of the bearer token (`voice-<hash>`), and only an ephemeral id when no stable identity is present. The same chat therefore always lands in the same room and the same OMP session.
 
 ## Components
 
-- `livekit-omp/livekit_omp/agent.py`: LiveKit Agents process. Fast conversational LLM, local Cohere STT and Qwen3-TTS through the OpenAI-compatible plugins, Silero VAD, and async OMP tools (`omp_task`, `cancel_omp_task`, `steer_omp_task`).
-- `speech-omp-proxy/cmd/voice-omp-worker`: Go HTTP worker wrapping `internal/ompagent` and `internal/worker`. The worker is Go; the LiveKit Agents SDK requires Python, so the thin agent process uses Python.
+- `livekit-omp/livekit_omp/agent.py`: LiveKit Agents process. Conversational LLM `anthropic/claude-haiku-5.5` (env `OMP_VOICE_LLM_MODEL`), local Cohere STT and Qwen3-TTS through the OpenAI-compatible plugins, Silero VAD with a 0.4 s tail and 1.0 s AEC warmup, and async OMP tools (`omp_task`, `cancel_omp_task`, `steer_omp_task`, `omp_history`, `omp_status`). An `OverlapRouter` force-interrupts on stop keywords, steers a live task, and queues capped asides for everything else.
+- `speech-omp-proxy/cmd/voice-omp-worker`: Go HTTP worker wrapping `internal/ompagent`, `internal/worker`, and `internal/voicestore`. It owns the SQLite voice-turn store, publishes `omp.task` events over LiveKit data, and coordinates needs-input dialogs. The worker is Go; the LiveKit Agents SDK requires Python, so the thin agent process uses Python.
 - `livekit-omp/scripts/audio_client.py`: Python LiveKit RTC client used by the e2e harness.
 - `speech-omp-proxy/cmd/livekit-bridge`: Go bridge that accepts Open WebUI's OpenAI Realtime WebSocket API and joins the LiveKit room named by `X-OpenWebUI-Chat-Id`. It also exposes `/livekit/token` on `--token-listen` for direct LiveKit clients.
 - `livekit-omp/configs/`: Example systemd user units; not installed by this branch. Keep them disabled while the HF stack is still active. The worker unit uses a separate `~/.local/state/livekit-omp/sessions.json` so both stacks cannot overwrite the shared mapping file; switch it to the existing `speech-omp-proxy/sessions.json` only after stopping the HF service. The agent unit uses the LiveKit `devkey`/`secret` placeholders for local `--dev` runs; replace `LIVEKIT_*` with real keys for a non-dev LiveKit server. The bridge requires `LIVEKIT_BRIDGE_TOKEN`; Open WebUI's Realtime API key must equal that token.
+
+## Voice turn store, task events, and dialogs
+
+**SQLite voice-turn store.** The worker owns a pure-Go SQLite database at `~/.local/state/livekit-omp/voice.db` (flag `--voice-db`). Table `voice_turns(chat_id, role, text, ts)` with an index on `(chat_id, ts)`. The worker exposes `POST /v1/voice/turns` (append) and `GET /v1/voice/turns?chat_id=&limit=` (chronological read). The agent seeds its context from `worker.voice_turns(chat_id)` on join and appends every committed user and assistant turn as it happens, so the store always mirrors the Open WebUI chat: every spoken turn travels Open WebUI → LiveKit → store. The former in-process `voice_memory.py` is gone; the store is the single source of voice memory.
+
+**Task events.** The worker publishes lifecycle events for background OMP tasks to the LiveKit data topic `omp.task` (started, progress, completed, failed, cancelled). The agent subscribes to that topic and speaks a short announcement when a task reaches a notable state, so the user hears progress without polling.
+
+**Needs-input dialogs.** When OMP raises an interactive dialog mid-turn, the worker publishes it as a `needs_input` event, the agent announces "OMP needs a decision. …", and the user's next utterance is routed back through `POST /v1/dialogs/{id}`. The dialog blocks up to five minutes, then cancels. Passive UI methods (notify, setStatus, and similar) are ignored.
+
+**Worker HTTP API** (default `127.0.0.1:8770`): `POST /v1/tasks`, `GET /v1/tasks/{id}`, `POST /v1/tasks/{id}/cancel`, `POST /v1/tasks/{id}/steer`, `GET /v1/tasks/{id}/events` (SSE), `POST/GET /v1/voice/turns`, `POST /v1/dialogs/{id}`, `GET /health`.
 
 ## Open WebUI / Conduit bridge
 
@@ -65,6 +75,7 @@ uv sync
  - Fake speech: pass. Conversation, background task, unrelated turn, follow-up result, resume with the same OMP mapping, steering accepted, and worker cancellation reached `cancelled`.
  - Real speech: pass. First response audio arrived `0.81s` after the input clip ended; OMP task result was spoken (`zebra`); resume reused mapping `5a67d76f-ddfe-43b0-99da-e4484ccb832f`; steering accepted; cancellation state `cancelled`.
  - Open WebUI bridge fake speech: pass. Token endpoint returned room-scoped metadata, bridge handshake completed `session.created`/`session.updated`, user transcripts arrived, assistant audio deltas and transcripts arrived, and the OMP task follow-up spoke `zebra`.
+ - Store sync (2026-12-27): pass. After the bridge fake-speech session the worker voice store held both user and assistant turns for the room (`store_roles: ["assistant", "user"]`), proving the SQLite store mirrors the live Open WebUI chat.
 - Open WebUI bridge real speech: pass. Local STT transcribed the hello clip, the bridge delivered `response.output_audio.delta` PCM and `Two plus two is four.` transcript, the background OMP task follow-up delivered `zebra` audio/transcript, and the token endpoint returned a room-scoped token.
  
 Run the bridge e2e with:

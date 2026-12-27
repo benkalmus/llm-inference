@@ -6,7 +6,7 @@ Local speech for omp and Open WebUI runs on cachyos.
 
 | Service | Where | Port | Purpose |
 |---|---|---|---|
-| `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after 300 s idle |
+| `llama-swap.service` | cachyos systemd user | `0.0.0.0:9900` | LLM and speech model manager; starts speech.cpp on demand and unloads after its idle TTL (900 s global) |
 | `speech-tts-proxy.service` | cachyos systemd user | `0.0.0.0:8003` | Local custom TTS cleanup proxy in front of llama-swap |
 | `speech-omp-proxy.service` | cachyos systemd user | `127.0.0.1:8766`, `192.168.100.19:8767` | Go OMP Chat Completions adapter and Realtime voice policy shim |
 | `speech-realtime.service` | cachyos systemd user | `192.168.100.19:8765` | Hugging Face speech-to-speech realtime server for Open WebUI voice |
@@ -15,7 +15,7 @@ WARN: `llama-swap` listens on `0.0.0.0:9900` with no API key. It is reachable fr
 
 ### Why each service exists
 
-`llama-swap.service` is the single owner of GPU VRAM. Before it managed speech, speech.cpp stayed resident and held about 5 GB while idle, competing with local LLM configs near the 24 GB limit. llama-swap starts a backend on the first request for that model, waits for its `/health` check, proxies the request, and stops the backend after its idle TTL. Measured on 2026-12-26: TTS+STT use 2.75 GB, the 32K-context 4B advisor uses 3.64 GB, and every LLM config leaves at least 2.93 GB free so the matrix `voice` set keeps speech alongside any LLM. The matrix `advisor` set pairs the advisor only with LLMs that leave 3.64 GB free, and `voice_full` lets only tess-4.5 Strata (6.70 GB free) carry the advisor and speech together. Speech uses `ttl: 300`. The first request after unload pays load time (about 3.2 s for TTS and 1.4 s for STT); warm requests are about 0.29 s and 0.13 s.
+`llama-swap.service` is the single owner of GPU VRAM. Before it managed speech, speech.cpp stayed resident and held about 5 GB while idle, competing with local LLM configs near the 24 GB limit. llama-swap starts a backend on the first request for that model, waits for its `/health` check, proxies the request, and stops the backend after its idle TTL. Measured on 2026-12-26: TTS+STT use 2.75 GB, the 32K-context 4B advisor uses 3.64 GB, and every LLM config leaves at least 2.93 GB free so the matrix `voice` set keeps speech alongside any LLM. The matrix `advisor` set pairs the advisor only with LLMs that leave 3.64 GB free, and `voice_full` lets only tess-4.5 Strata (6.70 GB free) carry the advisor and speech together. Speech uses the 900 s global TTL (`globalTTL` YAML anchor). The first request after unload pays load time (about 3.2 s for TTS and 1.4 s for STT); warm requests are about 0.29 s and 0.13 s.
 
 The speech backends are not standalone services. They are children of llama-swap, bound to loopback ports:
 
@@ -65,7 +65,7 @@ Speak clearly and naturally at a slightly brisk conversational pace, in a steady
 
 TTS sampling defaults are temperature 0.65, top-k 40, code-predictor temperature 0.65, and code-predictor top-k 40 to reduce non-speech artifacts. HF batches final-answer sentences with `--stream_batch_sentences 3`, while progress phrases still flush immediately through the U+241E marker.
 
-llama-swap manages both speech models with `ttl: 300`. It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 300 seconds without requests. The matrix `voice` set allows any LLM with both speech models; `advisor` adds the 4B advisor for LLMs that fit; `voice_full` allows LLM + advisor + speech for tess-4.5 Strata. Speech still unloads after its idle TTL. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
+llama-swap manages both speech models with the 900 s global TTL (`globalTTL` YAML anchor). It starts Qwen3-TTS or Cohere Transcribe 2 on the first request and stops the backend after 900 seconds without requests. The matrix `voice` set allows any LLM with both speech models; `advisor` adds the 4B advisor for LLMs that fit; `voice_full` allows LLM + advisor + speech for tess-4.5 Strata. Speech still unloads after its idle TTL. The first request after unload waits for the model to load (about 1 second for STT, a few seconds for TTS); later requests are fast.
 
 ## STT model choice
 
