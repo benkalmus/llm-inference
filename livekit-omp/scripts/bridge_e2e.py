@@ -14,8 +14,7 @@ import wave
 from pathlib import Path
 
 import aiohttp
-
-from e2e import DEV_KEY, DEV_SECRET, DEV_URL, FakeSpeechServer, Harness, PROJECT, REPO
+from e2e import DEV_KEY, DEV_SECRET, DEV_URL, PROJECT, REPO, FakeSpeechServer, Harness
 
 BRIDGE_TOKEN = "test-bridge-token"
 WORKER_URL = "http://127.0.0.1:8770"
@@ -28,22 +27,21 @@ async def wait_for_store_turns(room: str, timeout: float = 20.0) -> list[dict]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{WORKER_URL}/v1/voice/turns", params={"chat_id": room, "limit": 50}
-                ) as response:
-                    if response.status == 200:
-                        body = await response.json()
-                        turns = body.get("turns", [])
-                        roles = {t.get("role") for t in turns}
-                        user_text = " ".join(t.get("text", "") for t in turns if t.get("role") == "user")
-                        if (
-                            "user" in roles
-                            and "assistant" in roles
-                            and "two plus two" in user_text.lower()
-                            and "zebra" in user_text.lower()
-                        ):
-                            return turns
+            async with aiohttp.ClientSession() as session, session.get(
+                f"{WORKER_URL}/v1/voice/turns", params={"chat_id": room, "limit": 50}
+            ) as response:
+                if response.status == 200:
+                    body = await response.json()
+                    turns = body.get("turns", [])
+                    roles = {t.get("role") for t in turns}
+                    user_text = " ".join(t.get("text", "") for t in turns if t.get("role") == "user")
+                    if (
+                        "user" in roles
+                        and "assistant" in roles
+                        and "two plus two" in user_text.lower()
+                        and "zebra" in user_text.lower()
+                    ):
+                        return turns
         except Exception:
             pass
         await asyncio.sleep(0.2)
@@ -86,7 +84,7 @@ class BridgeClient:
         self.session = session
 
     @classmethod
-    async def connect(cls, room: str) -> "BridgeClient":
+    async def connect(cls, room: str) -> BridgeClient:
         session = aiohttp.ClientSession()
         headers = {"X-OpenWebUI-Chat-Id": room, "Authorization": f"Bearer {BRIDGE_TOKEN}"}
         ws = await session.ws_connect(

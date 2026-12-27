@@ -109,15 +109,11 @@ def trim_chat_ctx(chat_ctx, max_items: int) -> int:
     return drop
 
 
+# Default async tool handling: the framework's maybe-covered template lets the
+# model reply empty when the tool result was already spoken (the "On it." ack),
+# so an immediate tool return does not trigger a duplicate spoken turn.
 ASYNC_TOOL_HANDLING = {
-    "async_options": {
-        "reply_maybe_covered_template": (
-            "New results arrived from background tool calls (call_ids: {call_ids}).\n"
-            "Deliver these results to the user now, naming the question they answer.\n"
-            "Never reply with an empty response, and never claim you already covered them.\n"
-            "Do not repeat word for word details you have already stated."
-        ),
-    },
+    "async_options": {},
 }
 
 
@@ -336,9 +332,12 @@ class OverlapRouter:
     # Short utterances ("yes", "no", "okay", "uh-huh") are backchannels: they
     # steer a live task but never stop the agent or force a reply of their own.
     BACKCHANNEL_MAX_WORDS = 2
+    # Utterances this short steer a live task; longer ones are topic changes
+    # that interrupt even while a task runs.
+    STEER_MAX_WORDS = 5
 
     def __init__(
-        self, session: AgentSession, agent: "VoiceAgent", worker: WorkerClient, guard: EchoGuard
+        self, session: AgentSession, agent: VoiceAgent, worker: WorkerClient, guard: EchoGuard
     ) -> None:
         self._session = session
         self._agent = agent
@@ -376,7 +375,7 @@ class OverlapRouter:
                 await self._session.interrupt(force=True)
                 return
             task_id = self._agent._active_task_id
-            if task_id:
+            if task_id and len(text.split()) <= self.STEER_MAX_WORDS:
                 accepted = False
                 try:
                     accepted = await self._worker.steer_task(task_id, text)
@@ -667,9 +666,14 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
         if getattr(packet, "topic", "") != TASK_EVENT_TOPIC:
             return
         try:
-            event = json.loads(packet.payload)
-        except Exception:
+            event = json.loads(packet.data)
+        except json.JSONDecodeError:
+            logger.warning("data_received bad json topic=%s", getattr(packet, "topic", ""), exc_info=True)
             return
+        except Exception:
+            logger.warning("data_received failed topic=%s", getattr(packet, "topic", ""), exc_info=True)
+            return
+        logger.info("data_received topic=%s type=%s", getattr(packet, "topic", ""), event.get("type"))
         if event.get("type") != "task_event":
             return
         if event.get("kind") == "needs_input":

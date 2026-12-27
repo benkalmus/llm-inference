@@ -11,8 +11,7 @@ from __future__ import annotations
 
 import re
 
-from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
-from livekit.agents.types import APIConnectOptions
+from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS, APIConnectOptions
 from livekit.plugins import openai
 
 # The Qwen3-TTS CustomVoice voices the backend accepts. The tts proxy falls back

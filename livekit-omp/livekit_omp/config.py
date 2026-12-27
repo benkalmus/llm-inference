@@ -28,7 +28,7 @@ class Settings:
     voice_state_path: str = ""
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         voice_state_path = _voice_state_path()
         # A voice chosen on the fly persists and overrides the env default.
         tts_voice = os.getenv("OMP_VOICE_TTS_VOICE", "ryan")

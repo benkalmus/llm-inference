@@ -321,6 +321,19 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.steered, [("task-1", "focus on python")])
         self.assertEqual(session.interrupted, [])
 
+    async def test_topic_change_during_task_interrupts(self) -> None:
+        session, agent, worker, router = self.make_router()
+        agent._active_task_id = "task-1"
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit(
+            "user_input_transcribed",
+            type("E", (), {"is_final": True, "transcript": "actually tell me about the weather"})(),
+        )
+        await asyncio.sleep(0)
+        self.assertEqual(session.interrupted, [True])
+        self.assertEqual(worker.steered, [])
+        self.assertEqual(router._pending_asides, ["actually tell me about the weather"])
+
     async def test_rejected_steer_falls_back_to_aside(self) -> None:
         session, agent, worker, router = self.make_router()
         agent._active_task_id = "task-1"

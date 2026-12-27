@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import signal
@@ -23,6 +25,15 @@ from pathlib import Path
 
 from aiohttp import web
 
+
+def _quiet_noise(seconds: float = 1.0, amplitude: int = 700) -> bytes:
+    """Quiet mono 48k noise the VAD activation threshold rejects."""
+    rng = random.Random(7)
+    frames = int(48000 * seconds)
+    return b"".join(
+        struct.pack("<h", rng.randint(-amplitude, amplitude)) for _ in range(frames)
+    )
+
 PROJECT = Path(__file__).resolve().parents[1]
 REPO = PROJECT.parent
 SCRIPTS = PROJECT / "scripts"
@@ -30,6 +41,7 @@ sys.path.insert(0, str(PROJECT))
 sys.path.insert(0, str(SCRIPTS))
 
 from audio_client import AudioClient, write_wav_pcm_48k  # noqa: E402
+
 from livekit_omp.worker_client import WorkerClient  # noqa: E402
 
 DEV_URL = "ws://127.0.0.1:7880"
@@ -125,6 +137,26 @@ def count_log_matches(log_path: Path, needle: str) -> int:
     if not log_path.exists():
         return 0
     return log_path.read_text(errors="replace").count(needle)
+
+
+async def wait_for_agent_idle(log_path: Path, settle: float = 2.5, timeout: float = 20) -> None:
+    """Wait until the agent stops adding assistant items for `settle` seconds.
+
+    A conversational send that lands while the agent is still generating is
+    skipped (interruption is disabled), so each turn waits for the previous
+    one to finish before sending.
+    """
+    deadline = time.monotonic() + timeout
+    last_count = len(read_assistant_items(log_path))
+    last_change = time.monotonic()
+    while time.monotonic() < deadline:
+        await asyncio.sleep(0.3)
+        count = len(read_assistant_items(log_path))
+        if count != last_count:
+            last_count = count
+            last_change = time.monotonic()
+        elif time.monotonic() - last_change >= settle:
+            return
 
 
 async def wait_for_log_count(log_path: Path, needle: str, count: int, timeout: float) -> None:
@@ -310,10 +342,8 @@ class Harness:
             try:
                 proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
 
 
 def turn_latency(client, send_done: float) -> float | None:
@@ -338,6 +368,9 @@ async def run_scenario(
                 "What is two plus two? Please answer in one short sentence.",
                 "Use the omp task tool to run the shell command sleep 12 then printf zebra. Tell me the exact output when it finishes.",
                 "While that runs, what color is the sky? Answer in one short sentence.",
+                "Tell me a long detailed story about a cat, at least five sentences, describing its day.",
+                "Uh-huh.",
+                "Actually, what is the capital of France? Answer in one short sentence.",
                 "Call the omp task tool and ask the OMP session to repeat the exact token it printed in the previous task.",
             ]
         )
@@ -377,6 +410,11 @@ async def run_scenario(
         write_wav_pcm_48k(log_dir / "task-ack.wav", ack_audio)
         result["mapping"] = await wait_for_mapping(harness.session_map, room, 25)
 
+        # Let the task announcement finish speaking before the next turn; a send
+        # that lands mid-speech is skipped because interruption is disabled.
+        await client.clear_capture()
+        await client.wait_for_audio(timeout=20)
+        await wait_for_agent_idle(harness.agent_log)
         unrelated_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
         await client.send_wav(clips_dir / "unrelated.wav")
@@ -395,6 +433,32 @@ async def run_scenario(
         follow_up_audio = await client.wait_for_audio(timeout=15)
         write_wav_pcm_48k(log_dir / "unrelated-and-result.wav", unrelated_audio + follow_up_audio)
 
+        # Barge-in: make the agent speak a story, send quiet noise and a
+        # backchannel mid-speech (neither may interrupt), then cut it off with
+        # a topic change and confirm the new topic is answered.
+        await wait_for_agent_idle(harness.agent_log)
+        story_start = len(read_assistant_items(harness.agent_log))
+        await client.clear_capture()
+        await client.send_wav(clips_dir / "story.wav")
+        await asyncio.sleep(1.0)  # let the agent start speaking the story
+        await client.send_wav(clips_dir / "noise.wav")  # quiet noise must not interrupt
+        await asyncio.sleep(0.8)
+        noise_items = read_assistant_items(harness.agent_log)[story_start:]
+        result["noise_no_interrupt"] = len(noise_items) == 0
+        await client.send_wav(clips_dir / "backchannel.wav")  # "uh-huh" must not interrupt
+        await asyncio.sleep(0.8)
+        backchannel_items = read_assistant_items(harness.agent_log)[story_start:]
+        result["backchannel_no_interrupt"] = len(backchannel_items) == 0
+        await client.send_wav(clips_dir / "barge.wav")
+        barge_audio = await client.wait_for_audio(timeout=25)
+        barge_answer, _ = await wait_for_assistant_item(
+            harness.agent_log, story_start, r"\bfrance\b", 25
+        )
+        result["barge_in_answer"] = barge_answer
+        story_items = read_assistant_items(harness.agent_log)[story_start:]
+        result["barge_in_story_started"] = any("cat" in t.lower() for t in story_items)
+        write_wav_pcm_48k(log_dir / "barge-in-response.wav", barge_audio)
+
         job_end_count = count_log_matches(harness.server_log, "job ended")
         await client.close()
         client = None
@@ -402,7 +466,19 @@ async def run_scenario(
         await asyncio.sleep(1)
 
         client = AudioClient(DEV_URL, DEV_KEY, DEV_SECRET, room, identity="e2e-user-2")
-        await client.connect()
+        # The worker needs a moment to re-register as available after the first
+        # job ends; a job request that lands in that window gets "no servers
+        # available", so retry the connect instead of failing the scenario.
+        for attempt in range(5):
+            try:
+                await client.connect()
+                break
+            except TimeoutError:
+                if attempt == 4:
+                    raise
+                await client.close()
+                client = AudioClient(DEV_URL, DEV_KEY, DEV_SECRET, room, identity="e2e-user-2")
+                await asyncio.sleep(2)
         await wait_for_log_line(harness.agent_log, f"LiveKit voice agent ready chat_id={room}", 15)
         resume_start = len(read_assistant_items(harness.agent_log))
         await client.clear_capture()
@@ -479,9 +555,13 @@ def main() -> None:
             raise SystemExit(f"missing speech fixture {speech_clip}")
         for name in ("hello.wav", "task.wav", "unrelated.wav", "resume.wav"):
             shutil.copyfile(speech_clip, clips_dir / name)
+        shutil.copyfile(speech_clip, clips_dir / "story.wav")
+        shutil.copyfile(speech_clip, clips_dir / "barge.wav")
+        shutil.copyfile(speech_clip, clips_dir / "backchannel.wav")
+        write_wav_pcm_48k(clips_dir / "noise.wav", _quiet_noise())
     if clips_dir is None:
         raise SystemExit("--clips-dir is required unless --fake-speech is used")
-    required = ["hello.wav", "task.wav", "unrelated.wav", "resume.wav"]
+    required = ["hello.wav", "task.wav", "unrelated.wav", "resume.wav", "story.wav", "barge.wav", "backchannel.wav", "noise.wav"]
     missing = [name for name in required if not (clips_dir / name).is_file()]
     if missing:
         raise SystemExit(f"missing clips in {clips_dir}: {', '.join(missing)}")
@@ -489,14 +569,22 @@ def main() -> None:
     result = asyncio.run(run_scenario(clips_dir, log_dir, args.timeout, args.fake_speech))
     print(json.dumps(result, indent=2))
     failures = []
-    if result.get("hello_latency_s") is None or result["hello_latency_s"] > 5.0:
-        failures.append(f"hello latency {result.get('hello_latency_s')}s exceeds 5s target")
+    if result.get("hello_latency_s") is None or result["hello_latency_s"] > 2.0:
+        failures.append(f"hello latency {result.get('hello_latency_s')}s exceeds 2s target")
+    if result.get("unrelated_latency_s") is None or result["unrelated_latency_s"] > 2.0:
+        failures.append(f"unrelated latency {result.get('unrelated_latency_s')}s exceeds 2s target")
     if result.get("resume_mapping") != result.get("mapping"):
         failures.append(
             f"resume mapping mismatch: {result.get('resume_mapping')} != {result.get('mapping')}"
         )
     if not result.get("steer_accepted"):
         failures.append("running task did not accept steering")
+    if "france" not in (result.get("barge_in_answer") or "").lower():
+        failures.append(f"barge-in topic not answered: {result.get('barge_in_answer')!r}")
+    if not result.get("noise_no_interrupt"):
+        failures.append("quiet noise interrupted the agent")
+    if not result.get("backchannel_no_interrupt"):
+        failures.append("backchannel interrupted the agent or forced a reply")
     if result.get("cancel_state") != "cancelled":
         failures.append(f"cancel state = {result.get('cancel_state')!r}, want cancelled")
     if failures:

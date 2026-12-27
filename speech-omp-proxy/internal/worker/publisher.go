@@ -59,6 +59,7 @@ func (p *LiveKitPublisher) send(chatID string, payload map[string]any) {
 		return
 	}
 	topic := TaskEventTopic
+	log.Printf("voice-omp-worker: publishing chat=%s topic=%s bytes=%d", chatID, topic, len(data))
 	_, err = p.client.SendData(context.Background(), &livekit.SendDataRequest{
 		Room:  chatID,
 		Data:  data,
