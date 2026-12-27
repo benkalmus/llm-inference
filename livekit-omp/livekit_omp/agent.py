@@ -19,6 +19,7 @@ from livekit.agents.voice.room_io import RoomOptions
 from livekit.plugins import openai, silero
 
 from .config import Settings
+from .echo_guard import EchoGuard
 from .worker_client import WorkerClient, WorkerError
 
 logger = logging.getLogger("livekit-omp")
@@ -217,10 +218,13 @@ class OverlapRouter:
 
     MAX_ASIDES = 3
 
-    def __init__(self, session: AgentSession, agent: "VoiceAgent", worker: WorkerClient) -> None:
+    def __init__(
+        self, session: AgentSession, agent: "VoiceAgent", worker: WorkerClient, guard: EchoGuard
+    ) -> None:
         self._session = session
         self._agent = agent
         self._worker = worker
+        self._guard = guard
         self._agent_speaking = False
         self._pending_asides: list[str] = []
         session.on("agent_state_changed", self._on_agent_state)
@@ -238,6 +242,11 @@ class OverlapRouter:
         text = event.transcript.strip()
         if not text:
             return
+        kind, remainder = self._guard.classify(text)
+        if kind == "echo":
+            return
+        if kind == "mixed":
+            text = remainder
         asyncio.create_task(self._route_user_speech(text))
 
     async def _route_user_speech(self, text: str) -> None:
@@ -306,7 +315,7 @@ async def publish_voice_events(room, queue: asyncio.Queue[dict]) -> None:
             logger.warning("voice event publish failed", exc_info=True)
 
 
-def register_voice_events(session: AgentSession, room) -> asyncio.Task:
+def register_voice_events(session: AgentSession, room, guard: EchoGuard) -> asyncio.Task:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     def emit(payload: dict) -> None:
@@ -324,6 +333,11 @@ def register_voice_events(session: AgentSession, room) -> asyncio.Task:
         if event.is_final:
             text = event.transcript.strip()
             if text:
+                kind, remainder = guard.classify(text)
+                if kind == "echo":
+                    return
+                if kind == "mixed":
+                    text = remainder
                 emit({"type": "user_transcript", "text": text})
 
     def on_user_state(event) -> None:
@@ -454,8 +468,9 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
         logger.warning("voice seed failed chat_id=%s", chat_id, exc_info=True)
     agent = VoiceAgent(chat_id, worker, chat_ctx=seeded)
     session = build_session(settings)
-    OverlapRouter(session, agent, worker)  # subscribes overlap handlers to the session
-    publisher = register_voice_events(session, ctx.room)
+    guard = EchoGuard(is_stop_command)
+    OverlapRouter(session, agent, worker, guard)  # subscribes overlap handlers to the session
+    publisher = register_voice_events(session, ctx.room, guard)
 
     @ctx.room.on("data_received")
     def on_task_event(packet) -> None:
@@ -479,17 +494,30 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     @session.on("conversation_item_added")
     def on_item(event) -> None:
         # Persist every committed spoken turn as it happens, so a dropped call
-        # never loses what was already said.
+        # never loses what was already said. The assistant's latest text is the
+        # echo reference; user text that echoes it is dropped, and a mixed turn
+        # is stored as just the user remainder.
         item = getattr(event, "item", None)
         role = getattr(item, "role", "")
         text = (getattr(item, "text_content", None) or "").strip()
-        if role in ("user", "assistant") and text:
+        if not text:
+            return
+        if role == "assistant":
+            guard.set_reference(text)
             track_append(role, text)
-        # The next user utterance answers a pending OMP dialog.
-        if role == "user" and text and pending_dialog["id"]:
-            request_id = pending_dialog["id"]
-            pending_dialog["id"] = None
-            asyncio.create_task(worker.answer_dialog(request_id, text))
+            return
+        if role == "user":
+            kind, remainder = guard.classify(text)
+            if kind == "echo":
+                return
+            if kind == "mixed":
+                text = remainder
+            track_append(role, text)
+            # The next user utterance answers a pending OMP dialog.
+            if pending_dialog["id"]:
+                request_id = pending_dialog["id"]
+                pending_dialog["id"] = None
+                asyncio.create_task(worker.answer_dialog(request_id, text))
 
     @session.on("close")
     def on_session_close(event) -> None:

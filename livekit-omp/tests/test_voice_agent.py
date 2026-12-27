@@ -4,6 +4,7 @@ import asyncio
 import unittest
 
 from livekit_omp.agent import OverlapRouter, VoiceAgent, is_stop_command
+from livekit_omp.echo_guard import EchoGuard
 from livekit_omp.worker_client import WorkerError
 
 
@@ -160,7 +161,7 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         session = FakeSession()
         agent = FakeAgent()
         worker = FakeWorker()
-        router = OverlapRouter(session, agent, worker)  # type: ignore[arg-type]
+        router = OverlapRouter(session, agent, worker, EchoGuard(is_stop_command))  # type: ignore[arg-type]
         return session, agent, worker, router
 
     async def test_stop_keyword_forces_interrupt(self) -> None:
@@ -211,6 +212,30 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
             )
             await asyncio.sleep(0)
         self.assertEqual(router._pending_asides, ["two", "three", "four"])
+
+
+class EchoGuardTests(unittest.TestCase):
+    def test_full_echo_is_dropped(self) -> None:
+        guard = EchoGuard(is_stop_command)
+        guard.set_reference("The answer is four.")
+        self.assertEqual(guard.classify("The answer is four."), ("echo", ""))
+        self.assertEqual(guard.classify("answer is four"), ("echo", ""))
+
+    def test_mixed_echo_keeps_remainder(self) -> None:
+        guard = EchoGuard(is_stop_command)
+        guard.set_reference("The answer is four.")
+        kind, remainder = guard.classify("The answer is four but also tell me why")
+        self.assertEqual(kind, "mixed")
+        self.assertEqual(remainder, "but also tell me why")
+
+    def test_clean_transcript_passes_through(self) -> None:
+        guard = EchoGuard(is_stop_command)
+        guard.set_reference("The answer is four.")
+        self.assertEqual(guard.classify("What is the weather today"), ("clean", ""))
+
+    def test_empty_reference_passes_through(self) -> None:
+        guard = EchoGuard(is_stop_command)
+        self.assertEqual(guard.classify("hello there"), ("clean", ""))
 
 
 if __name__ == "__main__":
