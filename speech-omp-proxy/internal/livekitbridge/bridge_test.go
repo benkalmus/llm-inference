@@ -105,21 +105,24 @@ func TestResolveChatID(t *testing.T) {
 			check:   func(t *testing.T, got string) { assertEqual(t, "voice-user-user-id-x", got) },
 		},
 		{
-			name:    "derives-stable-id-from-token",
+			name:    "token-only-yields-ephemeral-room",
 			headers: map[string]string{"Authorization": "Bearer bridge-secret"},
 			check: func(t *testing.T, got string) {
-				if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+16 {
-					t.Fatalf("resolveChatID = %q, want voice- plus 16 hex chars", got)
+				if !strings.HasPrefix(got, "voice-") || len(got) != len("voice-")+32 {
+					t.Fatalf("resolveChatID = %q, want voice- plus 32 hex chars (ephemeral)", got)
 				}
 			},
 		},
 		{
-			name:    "same-token-yields-same-room",
+			name:    "same-token-yields-different-rooms",
 			headers: map[string]string{"Authorization": "Bearer bridge-secret"},
 			check: func(t *testing.T, got string) {
 				req := httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
 				req.Header.Set("Authorization", "Bearer bridge-secret")
-				assertEqual(t, got, resolveChatID(req))
+				other := resolveChatID(req)
+				if got == other {
+					t.Fatalf("resolveChatID yielded the same room twice: %q", got)
+				}
 			},
 		},
 		{

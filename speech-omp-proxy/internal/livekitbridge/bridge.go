@@ -2,7 +2,6 @@ package livekitbridge
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -140,8 +139,10 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 
 // resolveChatID returns the room name for a bridge connection. It prefers the
 // Open WebUI chat id header, then a stable per-user id derived from the user
-// info header or the bearer token, and only falls back to an ephemeral id when
-// no stable identity is available.
+// info header, and falls back to an ephemeral room per connection when no
+// stable identity is available. An ephemeral room prevents a new chat from
+// inheriting the voice store and OMP session of an older chat that shared the
+// same stable token hash.
 func resolveChatID(r *http.Request) string {
 	if header := strings.TrimSpace(r.Header.Get(chatIDHeader)); header != "" {
 		return header
@@ -150,10 +151,6 @@ func resolveChatID(r *http.Request) string {
 		if name := sanitizeRoomName(userID); name != "" {
 			return "voice-user-" + name
 		}
-	}
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		sum := sha256.Sum256([]byte(auth))
-		return "voice-" + hex.EncodeToString(sum[:8])
 	}
 	return "voice-" + randomHex(16)
 }
