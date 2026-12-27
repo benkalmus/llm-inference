@@ -41,14 +41,19 @@ QUESTION = "What is two plus two? Answer in one short sentence."
 
 
 async def measure_iteration(client: AudioClient, clip: Path) -> float | None:
-    """Send one utterance and return the seconds from send to first agent audio."""
+    """Send one utterance and return the seconds from send to first agent audio.
+
+    A sound that arrives before the utterance finished sending is residual from
+    the previous turn, not this response, so it is discarded and the iteration
+    reports no measurement rather than a bogus zero.
+    """
     await client.clear_capture()
     await client.send_wav(clip)
     send_done = time.monotonic()
     await client.wait_for_audio(timeout=30)
-    if client.first_sound_at is None:
+    if client.first_sound_at is None or client.first_sound_at <= send_done:
         return None
-    return max(0.0, client.first_sound_at - send_done)
+    return client.first_sound_at - send_done
 
 
 async def run(latency_clip: Path, iterations: int, warmup: int, fake_speech: bool) -> dict:
@@ -86,8 +91,13 @@ async def run(latency_clip: Path, iterations: int, warmup: int, fake_speech: boo
         if fake_server is not None:
             await fake_server.stop()
 
-    measured = latencies[warmup:]
-    summary: dict = {"iterations": len(measured), "all": [round(x, 3) for x in latencies]}
+    measured = [x for x in latencies[warmup:] if x is not None]
+    dropped = sum(1 for x in latencies[warmup:] if x is None)
+    summary: dict = {
+        "iterations": len(measured),
+        "dropped": dropped,
+        "all": [round(x, 3) if x is not None else None for x in latencies],
+    }
     if measured:
         measured_sorted = sorted(measured)
         summary["min"] = round(measured_sorted[0], 3)
