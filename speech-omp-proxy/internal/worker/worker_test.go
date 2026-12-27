@@ -234,6 +234,58 @@ func TestCreateGetAndInvalidInput(t *testing.T) {
 	}
 }
 
+func TestLatestTaskForChat(t *testing.T) {
+	runner := &fakeRunner{}
+	service, server := newTestServer(t, runner)
+	client := server.Client()
+
+	first := postTask(t, client, server.URL, "chat-abc", "first")
+	second := postTask(t, client, server.URL, "chat-abc", "second")
+	postTask(t, client, server.URL, "other-chat", "unrelated")
+
+	waitTaskState(t, service, second.ID, StateCompleted)
+
+	latest, ok := service.LatestTaskForChat("chat-abc")
+	if !ok {
+		t.Fatal("LatestTaskForChat found no task for chat-abc")
+	}
+	if latest.ID != second.ID {
+		t.Fatalf("latest = %s, want %s (most recently created)", latest.ID, second.ID)
+	}
+	if first.ID == second.ID {
+		t.Fatal("tasks share an id; CreatedAt ordering is untested")
+	}
+
+	resp, err := client.Get(server.URL + "/v1/tasks?chat_id=chat-abc")
+	if err != nil {
+		t.Fatalf("GET latest task error = %v", err)
+	}
+	var fetched Task
+	_ = json.NewDecoder(resp.Body).Decode(&fetched)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || fetched.ID != second.ID {
+		t.Fatalf("GET latest status = %d, task = %+v, want 200 %s", resp.StatusCode, fetched, second.ID)
+	}
+
+	resp, err = client.Get(server.URL + "/v1/tasks?chat_id=missing-chat")
+	if err != nil {
+		t.Fatalf("GET missing latest error = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET missing latest status = %d, want 404", resp.StatusCode)
+	}
+
+	resp, err = client.Get(server.URL + "/v1/tasks")
+	if err != nil {
+		t.Fatalf("GET no chat_id error = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GET without chat_id status = %d, want 400", resp.StatusCode)
+	}
+}
+
 func TestQueueSerializationAndChatPropagation(t *testing.T) {
 	startedFirst := make(chan struct{})
 	releaseFirst := make(chan struct{})

@@ -184,12 +184,17 @@ class VoiceAgent(Agent):
         finished, what it produced or why it failed.
         """
         task_id = self._active_task_id
-        if not task_id:
-            return "There is no background task running right now."
         try:
-            task = await self.worker.get_task(task_id)
+            if task_id:
+                task = await self.worker.get_task(task_id)
+            else:
+                # After a reconnect the active id is lost; the worker still
+                # holds the task, so fall back to the chat's latest task.
+                task = await self.worker.latest_task(self.chat_id)
         except WorkerError:
             return "I could not reach the background task just now."
+        if not task:
+            return "There is no background task running right now."
         state = task.get("state", "unknown")
         if state == "completed":
             result = (task.get("result") or "").strip()
@@ -347,7 +352,6 @@ class OverlapRouter:
         self._pending_asides: list[str] = []
         session.on("agent_state_changed", self._on_agent_state)
         session.on("user_input_transcribed", self._on_user_transcript)
-        session.on("conversation_item_added", self._on_conversation_item)
 
     def _on_agent_state(self, event) -> None:
         # "thinking" counts as busy: the framework also commits and skips replies
@@ -388,9 +392,13 @@ class OverlapRouter:
                 # a reply once the agent goes idle.
                 return
             # A real interjection (topic change) cuts the agent off; the aside
-            # is still answered once the session goes idle.
+            # is still answered once the session goes idle. Flush directly from
+            # the router: the framework commits the user item before this async
+            # task queues the aside, so the conversation-item event races and
+            # would never match.
             await self._session.interrupt(force=True)
             self._queue_aside(text)
+            asyncio.create_task(self._flush_asides(text))
         except Exception:
             logger.warning("overlap routing failed", exc_info=True)
 
@@ -403,23 +411,20 @@ class OverlapRouter:
             self._pending_asides.pop(0)
         self._pending_asides.append(text)
 
-    def _on_conversation_item(self, event) -> None:
-        item = getattr(event, "item", None)
-        if getattr(item, "role", "") != "user":
-            return
-        text = (getattr(item, "text_content", None) or "").strip()
-        if text not in self._pending_asides:
-            return
-        self._pending_asides.remove(text)
-        asyncio.create_task(self._flush_asides(item))
-
-    async def _flush_asides(self, item) -> None:
+    async def _flush_asides(self, text: str) -> None:
         # The framework commits the aside and skips its reply; answer once the
-        # session is idle and the commit is still the last unanswered user message.
+        # session is idle and the aside is still the most recent user message.
+        # An assistant item committed after the interrupt (the story that was
+        # cut off mid-speech) must not block the answer, so compare against the
+        # last user item rather than the absolute last item.
         await self._session.wait_for_idle()
-        items = self._agent.chat_ctx.items
-        if items and items[-1] is item:
-            await self._session.generate_reply()
+        if text in self._pending_asides:
+            self._pending_asides.remove(text)
+        for candidate in reversed(self._agent.chat_ctx.items):
+            if getattr(candidate, "role", "") == "user":
+                if (getattr(candidate, "text_content", None) or "").strip() == text:
+                    await self._session.generate_reply()
+                break
 
 
 def log_conversation_item(event) -> None:

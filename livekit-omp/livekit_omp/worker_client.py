@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import aiohttp
 
@@ -70,6 +70,16 @@ class WorkerClient:
         status, body = await self._request_json("GET", f"/v1/tasks/{task_id}")
         if status != 200 or not isinstance(body, dict):
             raise WorkerError(f"get task failed ({status}): {body}")
+        return body
+
+    async def latest_task(self, chat_id: str) -> dict[str, Any]:
+        status, body = await self._request_json(
+            "GET", f"/v1/tasks?chat_id={quote(chat_id)}"
+        )
+        if status == 404:
+            return {}
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"latest task failed ({status}): {body}")
         return body
 
     async def cancel_task(self, task_id: str) -> dict[str, Any]:

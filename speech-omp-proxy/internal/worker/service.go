@@ -162,6 +162,26 @@ func (s *Service) GetTask(id string) (Task, bool) {
 	return cloneTask(record.task), true
 }
 
+// LatestTaskForChat returns the most recently created task for a chat, so a
+// caller that lost its task id (after a reconnect) can still poll the task.
+func (s *Service) LatestTaskForChat(chatID string) (Task, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var latest *taskRecord
+	for _, record := range s.tasks {
+		if record.task.ChatID != chatID {
+			continue
+		}
+		if latest == nil || record.task.CreatedAt.After(*latest.task.CreatedAt) {
+			latest = record
+		}
+	}
+	if latest == nil {
+		return Task{}, false
+	}
+	return cloneTask(latest.task), true
+}
+
 // CancelTask cancels a queued or running task.
 func (s *Service) CancelTask(id string) (Task, error) {
 	s.mu.Lock()

@@ -55,6 +55,10 @@ func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
 // routeTasks dispatches the task collection and per-task routes.
 func (s *Service) routeTasks(w http.ResponseWriter, r *http.Request, path string) {
 	if path == "/v1/tasks" {
+		if r.Method == http.MethodGet {
+			s.handleLatestTask(w, r)
+			return
+		}
 		if !requireMethod(w, r, http.MethodPost) {
 			return
 		}
@@ -62,6 +66,22 @@ func (s *Service) routeTasks(w http.ResponseWriter, r *http.Request, path string
 		return
 	}
 	s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
+}
+
+// handleLatestTask returns the most recent task for a chat, for callers that
+// lost their task id after a reconnect.
+func (s *Service) handleLatestTask(w http.ResponseWriter, r *http.Request) {
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeError(w, http.StatusBadRequest, "chat_id is required")
+		return
+	}
+	task, ok := s.LatestTaskForChat(chatID)
+	if !ok {
+		writeError(w, http.StatusNotFound, ErrNotFound.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
 }
 
 // routeSessions dispatches the session list and mutation routes.

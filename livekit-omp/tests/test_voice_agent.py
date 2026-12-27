@@ -51,6 +51,8 @@ class FakeWorker:
         self.swap_calls: list[tuple[str, str]] = []
         self.switch_result = True
         self.swap_result = True
+        self.tasks: dict[str, dict] = {}
+        self.latest_task_result: dict = {}
 
     async def create_task(self, chat_id: str, prompt: str) -> str:
         self.created.append((chat_id, prompt))
@@ -87,6 +89,15 @@ class FakeWorker:
 
     async def sessions(self) -> dict[str, str]:
         return {"chat-1": "sess-1"}
+
+    async def get_task(self, task_id: str) -> dict:
+        task = self.tasks.get(task_id)
+        if task is None:
+            raise WorkerError(f"task {task_id} not found")
+        return task
+
+    async def latest_task(self, chat_id: str) -> dict:
+        return self.latest_task_result
 
 
 class TestTrimChatCtx(unittest.TestCase):
@@ -214,6 +225,61 @@ class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await agent.cancel_omp_task(ctx), "There is no running background task.")
         self.assertEqual(await agent.steer_omp_task(ctx, "hurry"), "There is no running background task.")
 
+    async def test_omp_status_reports_active_task(self) -> None:
+        worker = FakeWorker()
+        worker.tasks["task-1"] = {"state": "completed", "result": "zebra"}
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        agent._active_task_id = "task-1"
+
+        self.assertEqual(
+            await agent.omp_status(FakeContext()),
+            "The background task finished. zebra",
+        )
+
+    async def test_omp_status_falls_back_to_latest_when_no_active_id(self) -> None:
+        worker = FakeWorker()
+        worker.latest_task_result = {"state": "completed", "result": "zebra"}
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        agent._active_task_id = None
+
+        self.assertEqual(
+            await agent.omp_status(FakeContext()),
+            "The background task finished. zebra",
+        )
+
+    async def test_omp_status_reports_running_via_latest(self) -> None:
+        worker = FakeWorker()
+        worker.latest_task_result = {"state": "running"}
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        agent._active_task_id = None
+
+        self.assertEqual(
+            await agent.omp_status(FakeContext()),
+            "The background task is still running.",
+        )
+
+    async def test_omp_status_reports_failed_via_latest(self) -> None:
+        worker = FakeWorker()
+        worker.latest_task_result = {"state": "failed", "error": "boom"}
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        agent._active_task_id = None
+
+        self.assertEqual(
+            await agent.omp_status(FakeContext()),
+            "The background task failed. boom",
+        )
+
+    async def test_omp_status_reports_no_task_when_latest_empty(self) -> None:
+        worker = FakeWorker()
+        worker.latest_task_result = {}
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        agent._active_task_id = None
+
+        self.assertEqual(
+            await agent.omp_status(FakeContext()),
+            "There is no background task running right now.",
+        )
+
     async def test_omp_new_session_mints_for_current_chat(self) -> None:
         worker = FakeWorker()
         agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
@@ -271,12 +337,6 @@ class FakeAgent:
     def __init__(self) -> None:
         self._active_task_id: str | None = None
         self.chat_ctx = type("Ctx", (), {"items": []})()
-
-
-class FakeItem:
-    def __init__(self, role: str, text: str) -> None:
-        self.role = role
-        self.text_content = text
 
 
 class StopCommandTests(unittest.TestCase):
@@ -376,14 +436,11 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(router._pending_asides, ["actually tell me about the weather"])
 
     async def test_overflow_drops_oldest_aside(self) -> None:
-        session, _agent, _worker, router = self.make_router()
-        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        # The router flushes each aside as soon as it is queued, so overflow is
+        # exercised at the queue itself rather than through the transcript event.
+        _session, _agent, _worker, router = self.make_router()
         for text in ("first aside text", "second aside text", "third aside text", "fourth aside text"):
-            session.emit(
-                "user_input_transcribed",
-                type("E", (), {"is_final": True, "transcript": text})(),
-            )
-            await asyncio.sleep(0)
+            router._queue_aside(text)
         self.assertEqual(router._pending_asides, ["second aside text", "third aside text", "fourth aside text"])
 
 
