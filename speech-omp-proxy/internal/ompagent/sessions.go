@@ -110,6 +110,65 @@ func (s *SessionStore) Bind(chatID, sessionID string) error {
 	return nil
 }
 
+// New mints a fresh OMP session UUID for chatID, replacing any existing mapping,
+// and returns the new session id. The next task for the chat relaunches OMP on it.
+func (s *SessionStore) New(chatID string) (string, error) {
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return "", errors.New("chat id is empty")
+	}
+	id, err := newSessionUUID()
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[chatID] = id
+	if err := s.saveLocked(); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// Switch points chatID at an existing or new OMP session id, replacing the mapping.
+func (s *SessionStore) Switch(chatID, sessionID string) error {
+	chatID = strings.TrimSpace(chatID)
+	sessionID = strings.TrimSpace(sessionID)
+	if chatID == "" {
+		return errors.New("chat id is empty")
+	}
+	if sessionID == "" {
+		return errors.New("session id is empty")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[chatID] = sessionID
+	return s.saveLocked()
+}
+
+// Swap exchanges the session mappings of two chats so each resumes the other's
+// transcript. Both chats must already be mapped.
+func (s *SessionStore) Swap(chatIDA, chatIDB string) error {
+	chatIDA = strings.TrimSpace(chatIDA)
+	chatIDB = strings.TrimSpace(chatIDB)
+	if chatIDA == "" || chatIDB == "" {
+		return errors.New("both chat ids are required")
+	}
+	if chatIDA == chatIDB {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, okA := s.sessions[chatIDA]
+	b, okB := s.sessions[chatIDB]
+	if !okA || !okB {
+		return fmt.Errorf("both chats must be mapped: %s=%t %s=%t", chatIDA, okA, chatIDB, okB)
+	}
+	s.sessions[chatIDA] = b
+	s.sessions[chatIDB] = a
+	return s.saveLocked()
+}
+
 func (s *SessionStore) saveLocked() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

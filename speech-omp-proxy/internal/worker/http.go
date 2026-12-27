@@ -28,27 +28,53 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
 	case path == "/health":
-		if r.Method != http.MethodGet {
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	case path == "/v1/tasks":
-		if r.Method != http.MethodPost {
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		s.handleCreate(w, r)
-	case strings.HasPrefix(path, "/v1/tasks/"):
-		s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
+		s.handleHealth(w, r)
+	case path == "/v1/tasks" || strings.HasPrefix(path, "/v1/tasks/"):
+		s.routeTasks(w, r, path)
 	case path == "/v1/voice/turns":
 		s.handleVoiceTurns(w, r)
 	case path == "/v1/voice/search":
 		s.handleVoiceSearch(w, r)
-	case path == "/v1/sessions":
-		s.handleSessions(w, r)
+	case path == "/v1/sessions" || strings.HasPrefix(path, "/v1/sessions/"):
+		s.routeSessions(w, r, path)
 	case strings.HasPrefix(path, "/v1/dialogs/"):
 		s.handleDialogAnswer(w, r, strings.TrimPrefix(path, "/v1/dialogs/"))
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+// handleHealth answers the liveness probe.
+func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// routeTasks dispatches the task collection and per-task routes.
+func (s *Service) routeTasks(w http.ResponseWriter, r *http.Request, path string) {
+	if path == "/v1/tasks" {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		s.handleCreate(w, r)
+		return
+	}
+	s.handleTaskRoute(w, r, strings.TrimPrefix(path, "/v1/tasks/"))
+}
+
+// routeSessions dispatches the session list and mutation routes.
+func (s *Service) routeSessions(w http.ResponseWriter, r *http.Request, path string) {
+	switch path {
+	case "/v1/sessions":
+		s.handleSessions(w, r)
+	case "/v1/sessions/new":
+		s.handleSessionNew(w, r)
+	case "/v1/sessions/switch":
+		s.handleSessionSwitch(w, r)
+	case "/v1/sessions/swap":
+		s.handleSessionSwap(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
@@ -175,6 +201,84 @@ func (s *Service) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": s.sessions.All()})
+}
+
+type sessionNewRequest struct {
+	ChatID string `json:"chat_id"`
+}
+
+// handleSessionNew mints a fresh OMP session for a chat, replacing its mapping.
+func (s *Service) handleSessionNew(w http.ResponseWriter, r *http.Request) {
+	if s.sessions == nil {
+		writeError(w, http.StatusServiceUnavailable, "session store disabled")
+		return
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req sessionNewRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	id, err := s.sessions.New(req.ChatID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chat_id": req.ChatID, "session_id": id})
+}
+
+type sessionSwitchRequest struct {
+	ChatID    string `json:"chat_id"`
+	SessionID string `json:"session_id"`
+}
+
+// handleSessionSwitch points a chat at another saved OMP session.
+func (s *Service) handleSessionSwitch(w http.ResponseWriter, r *http.Request) {
+	if s.sessions == nil {
+		writeError(w, http.StatusServiceUnavailable, "session store disabled")
+		return
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req sessionSwitchRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.sessions.Switch(req.ChatID, req.SessionID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chat_id": req.ChatID, "session_id": req.SessionID})
+}
+
+type sessionSwapRequest struct {
+	ChatIDA string `json:"chat_id_a"`
+	ChatIDB string `json:"chat_id_b"`
+}
+
+// handleSessionSwap exchanges the session mappings of two chats.
+func (s *Service) handleSessionSwap(w http.ResponseWriter, r *http.Request) {
+	if s.sessions == nil {
+		writeError(w, http.StatusServiceUnavailable, "session store disabled")
+		return
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req sessionSwapRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.sessions.Swap(req.ChatIDA, req.ChatIDB); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"chat_id_a": req.ChatIDA, "chat_id_b": req.ChatIDB})
 }
 
 func (s *Service) handleTaskRoute(w http.ResponseWriter, r *http.Request, rest string) {

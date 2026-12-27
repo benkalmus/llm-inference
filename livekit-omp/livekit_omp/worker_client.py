@@ -125,6 +125,29 @@ class WorkerClient:
         mapping = body.get("sessions")
         return mapping if isinstance(mapping, dict) else {}
 
+    async def new_session(self, chat_id: str) -> str:
+        """Mint a fresh OMP session for a chat and return its new session id."""
+        status, body = await self._request_json(
+            "POST", "/v1/sessions/new", {"chat_id": chat_id}
+        )
+        if status != 200 or not isinstance(body, dict):
+            raise WorkerError(f"new session failed ({status}): {body}")
+        return str(body.get("session_id", ""))
+
+    async def switch_session(self, chat_id: str, session_id: str) -> bool:
+        """Point a chat at another saved OMP session. Returns whether it applied."""
+        status, body = await self._request_json(
+            "POST", "/v1/sessions/switch", {"chat_id": chat_id, "session_id": session_id}
+        )
+        return status == 200 and isinstance(body, dict)
+
+    async def swap_session(self, chat_id_a: str, chat_id_b: str) -> bool:
+        """Exchange the session mappings of two chats. Returns whether it applied."""
+        status, body = await self._request_json(
+            "POST", "/v1/sessions/swap", {"chat_id_a": chat_id_a, "chat_id_b": chat_id_b}
+        )
+        return status == 200 and isinstance(body, dict)
+
     async def search_voice(self, query: str, chat_id: str = "", limit: int = 10) -> list[dict[str, Any]]:
         """Search spoken turns across chats (or one chat) for a query."""
         params = {"q": query, "limit": limit}

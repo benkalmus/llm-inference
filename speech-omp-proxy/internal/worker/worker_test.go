@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -625,5 +627,100 @@ func TestVoiceTurnsRoutes(t *testing.T) {
 	}
 	if payload.Turns[0].Role != "user" || payload.Turns[1].Role != "assistant" {
 		t.Errorf("turn order = %v, %v, want user then assistant", payload.Turns[0], payload.Turns[1])
+	}
+}
+
+type stubSessions struct {
+	mu       sync.Mutex
+	sessions map[string]string
+}
+
+func (s *stubSessions) All() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.sessions)
+}
+
+func (s *stubSessions) New(chatID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := "fresh-" + chatID
+	s.sessions[chatID] = id
+	return id, nil
+}
+
+func (s *stubSessions) Switch(chatID, sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if chatID == "" || sessionID == "" {
+		return errors.New("chat id and session id are required")
+	}
+	s.sessions[chatID] = sessionID
+	return nil
+}
+
+func (s *stubSessions) Swap(chatIDA, chatIDB string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, okA := s.sessions[chatIDA]
+	b, okB := s.sessions[chatIDB]
+	if !okA || !okB {
+		return errors.New("both chats must be mapped")
+	}
+	s.sessions[chatIDA] = b
+	s.sessions[chatIDB] = a
+	return nil
+}
+
+func TestSessionEndpoints(t *testing.T) {
+	runner := &fakeRunner{}
+	service, server := newTestServer(t, runner)
+	stub := &stubSessions{sessions: map[string]string{"chat-a": "sess-a", "chat-b": "sess-b"}}
+	service.SetSessions(stub)
+	client := server.Client()
+
+	resp, body := postJSON(t, client, server.URL+"/v1/sessions/new", `{"chat_id":"chat-a"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/sessions/new status = %d, body = %s", resp.StatusCode, body)
+	}
+	var created struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatalf("decode new session: %v", err)
+	}
+	if created.SessionID != "fresh-chat-a" {
+		t.Fatalf("new session id = %q, want fresh-chat-a", created.SessionID)
+	}
+
+	resp, body = postJSON(t, client, server.URL+"/v1/sessions/switch", `{"chat_id":"chat-a","session_id":"sess-z"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/sessions/switch status = %d, body = %s", resp.StatusCode, body)
+	}
+	if stub.sessions["chat-a"] != "sess-z" {
+		t.Fatalf("after switch chat-a = %q, want sess-z", stub.sessions["chat-a"])
+	}
+
+	resp, body = postJSON(t, client, server.URL+"/v1/sessions/swap", `{"chat_id_a":"chat-a","chat_id_b":"chat-b"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/sessions/swap status = %d, body = %s", resp.StatusCode, body)
+	}
+	if stub.sessions["chat-a"] != "sess-b" || stub.sessions["chat-b"] != "sess-z" {
+		t.Fatalf("after swap = %q, %q, want sess-b, sess-z", stub.sessions["chat-a"], stub.sessions["chat-b"])
+	}
+
+	var listed struct {
+		Sessions map[string]string `json:"sessions"`
+	}
+	resp, err := client.Get(server.URL + "/v1/sessions")
+	if err != nil {
+		t.Fatalf("GET /v1/sessions error = %v", err)
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(&listed); err != nil {
+		t.Fatalf("decode sessions: %v", err)
+	}
+	if len(listed.Sessions) != 2 {
+		t.Fatalf("listed sessions = %v, want 2 entries", listed.Sessions)
 	}
 }

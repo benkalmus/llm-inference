@@ -19,9 +19,13 @@ type Runner interface {
 	Steer(ctx context.Context, message string) (bool, error)
 }
 
-// SessionLister exposes the chat-to-session mapping for the sessions endpoint.
-type SessionLister interface {
+// SessionController exposes the chat-to-session mapping and its mutations for the
+// sessions endpoint: list, create a fresh session, switch to another, and swap two.
+type SessionController interface {
 	All() map[string]string
+	New(chatID string) (string, error)
+	Switch(chatID, sessionID string) error
+	Swap(chatIDA, chatIDB string) error
 }
 
 type taskRecord struct {
@@ -38,7 +42,7 @@ type Service struct {
 	voice     *voicestore.Store
 	publisher EventPublisher
 	dialogs   *DialogCoordinator
-	sessions  SessionLister
+	sessions  SessionController
 
 	mu         sync.Mutex
 	tasks      map[string]*taskRecord
@@ -90,9 +94,9 @@ func (s *Service) SetDialogs(dialogs *DialogCoordinator) {
 	s.dialogs = dialogs
 }
 
-// SetSessions installs the chat-to-session lister used by the sessions
+// SetSessions installs the chat-to-session controller used by the sessions
 // endpoint. Safe to call before the worker starts.
-func (s *Service) SetSessions(sessions SessionLister) {
+func (s *Service) SetSessions(sessions SessionController) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions = sessions

@@ -61,6 +61,72 @@ func TestLoadSessionStoreRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestSessionStoreNewSwitchSwap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.json")
+	store, err := LoadSessionStore(path)
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	original, err := store.IDFor("chat-a")
+	if err != nil {
+		t.Fatalf("IDFor(chat-a) error = %v", err)
+	}
+	if _, err := store.IDFor("chat-b"); err != nil {
+		t.Fatalf("IDFor(chat-b) error = %v", err)
+	}
+
+	fresh, err := store.New("chat-a")
+	if err != nil {
+		t.Fatalf("New(chat-a) error = %v", err)
+	}
+	if fresh == original || !uuidPattern.MatchString(fresh) {
+		t.Fatalf("New(chat-a) = %q, want a fresh UUID distinct from %q", fresh, original)
+	}
+	if got, ok := store.Lookup("chat-a"); !ok || got != fresh {
+		t.Fatalf("Lookup(chat-a) = (%q, %t), want %q", got, ok, fresh)
+	}
+
+	if err := store.Switch("chat-a", original); err != nil {
+		t.Fatalf("Switch(chat-a) error = %v", err)
+	}
+	if got, ok := store.Lookup("chat-a"); !ok || got != original {
+		t.Fatalf("after Switch Lookup(chat-a) = (%q, %t), want %q", got, ok, original)
+	}
+
+	if err := store.Swap("chat-a", "chat-b"); err != nil {
+		t.Fatalf("Swap() error = %v", err)
+	}
+	aAfter, _ := store.Lookup("chat-a")
+	bAfter, _ := store.Lookup("chat-b")
+	if aAfter == original {
+		t.Fatalf("after Swap chat-a = %q, want chat-b's old id, not %q", aAfter, original)
+	}
+	if bAfter != original {
+		t.Fatalf("after Swap chat-b = %q, want chat-a's old id %q", bAfter, original)
+	}
+
+	reloaded, err := LoadSessionStore(path)
+	if err != nil {
+		t.Fatalf("LoadSessionStore(reload) error = %v", err)
+	}
+	if got, ok := reloaded.Lookup("chat-a"); !ok || got != aAfter {
+		t.Fatalf("reloaded chat-a = (%q, %t), want %q", got, ok, aAfter)
+	}
+}
+
+func TestSessionStoreSwapRequiresBothMapped(t *testing.T) {
+	store, err := LoadSessionStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err != nil {
+		t.Fatalf("LoadSessionStore() error = %v", err)
+	}
+	if _, err := store.IDFor("chat-a"); err != nil {
+		t.Fatalf("IDFor(chat-a) error = %v", err)
+	}
+	if err := store.Swap("chat-a", "chat-missing"); err == nil {
+		t.Fatal("Swap() error = nil, want error when one chat is unmapped")
+	}
+}
+
 func TestAgentResumesChatSessionAcrossRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions.json")
 	store, err := LoadSessionStore(path)

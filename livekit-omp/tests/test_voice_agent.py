@@ -26,6 +26,11 @@ class FakeWorker:
         self.cancelled_event = asyncio.Event()
         self.result = "zebra"
         self.steer_result = True
+        self.new_session_calls: list[str] = []
+        self.switch_calls: list[tuple[str, str]] = []
+        self.swap_calls: list[tuple[str, str]] = []
+        self.switch_result = True
+        self.swap_result = True
 
     async def create_task(self, chat_id: str, prompt: str) -> str:
         self.created.append((chat_id, prompt))
@@ -47,6 +52,21 @@ class FakeWorker:
     async def steer_task(self, task_id: str, message: str) -> bool:
         self.steered.append((task_id, message))
         return self.steer_result
+
+    async def new_session(self, chat_id: str) -> str:
+        self.new_session_calls.append(chat_id)
+        return "fresh-uuid"
+
+    async def switch_session(self, chat_id: str, session_id: str) -> bool:
+        self.switch_calls.append((chat_id, session_id))
+        return self.switch_result
+
+    async def swap_session(self, chat_id_a: str, chat_id_b: str) -> bool:
+        self.swap_calls.append((chat_id_a, chat_id_b))
+        return self.swap_result
+
+    async def sessions(self) -> dict[str, str]:
+        return {"chat-1": "sess-1"}
 
 
 class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):
@@ -100,6 +120,34 @@ class VoiceAgentToolTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await agent.cancel_omp_task(ctx), "There is no running background task.")
         self.assertEqual(await agent.steer_omp_task(ctx, "hurry"), "There is no running background task.")
+
+    async def test_omp_new_session_mints_for_current_chat(self) -> None:
+        worker = FakeWorker()
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        result = await agent.omp_new_session(FakeContext())
+        self.assertEqual(worker.new_session_calls, ["chat-1"])
+        self.assertIn("fresh-uuid", result)
+
+    async def test_omp_switch_session_forwards_target(self) -> None:
+        worker = FakeWorker()
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        result = await agent.omp_switch_session(FakeContext(), "sess-9")
+        self.assertEqual(worker.switch_calls, [("chat-1", "sess-9")])
+        self.assertIn("sess-9", result)
+
+    async def test_omp_switch_session_rejects_empty(self) -> None:
+        worker = FakeWorker()
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        result = await agent.omp_switch_session(FakeContext(), "   ")
+        self.assertEqual(worker.switch_calls, [])
+        self.assertIn("which session id", result)
+
+    async def test_omp_swap_session_forwards_pair(self) -> None:
+        worker = FakeWorker()
+        agent = VoiceAgent("chat-1", worker)  # type: ignore[arg-type]
+        result = await agent.omp_swap_session(FakeContext(), "chat-2")
+        self.assertEqual(worker.swap_calls, [("chat-1", "chat-2")])
+        self.assertIn("chat-2", result)
 
 
 class FakeSession:

@@ -179,6 +179,55 @@ class VoiceAgent(Agent):
         return f"I know {len(entries)} sessions. " + "; ".join(entries)
 
     @function_tool()
+    async def omp_new_session(self, ctx: RunContext) -> str:
+        """Start a fresh OMP session for this conversation, dropping the current one.
+
+        The next message continues in a brand-new OMP session; the spoken history
+        stays searchable through omp_transcript and omp_search.
+        """
+        try:
+            session_id = await self.worker.new_session(self.chat_id)
+        except WorkerError:
+            return "I could not start a new session just now."
+        return f"Started a new session, {session_id}. Your next message begins fresh."
+
+    @function_tool()
+    async def omp_switch_session(self, ctx: RunContext, session_id: str) -> str:
+        """Switch this conversation to another saved OMP session.
+
+        Args:
+            session_id: The OMP session id to resume, as listed by omp_sessions.
+        """
+        target = session_id.strip()
+        if not target:
+            return "Tell me which session id to switch to."
+        try:
+            ok = await self.worker.switch_session(self.chat_id, target)
+        except WorkerError:
+            return "I could not switch sessions just now."
+        if not ok:
+            return f"I could not switch to session {target}."
+        return f"Switched this conversation to session {target}."
+
+    @function_tool()
+    async def omp_swap_session(self, ctx: RunContext, other_chat_id: str) -> str:
+        """Swap this conversation's OMP session with another chat's, for multitasking.
+
+        Args:
+            other_chat_id: The other conversation to exchange sessions with.
+        """
+        other = other_chat_id.strip()
+        if not other:
+            return "Tell me which conversation to swap with."
+        try:
+            ok = await self.worker.swap_session(self.chat_id, other)
+        except WorkerError:
+            return "I could not swap sessions just now."
+        if not ok:
+            return f"I could not swap with {other}; both conversations must be saved."
+        return f"Swapped sessions with {other}. Each conversation now resumes the other's work."
+
+    @function_tool()
     async def omp_search(self, ctx: RunContext, query: str, limit: int = 5) -> str:
         """Search past spoken turns across conversations for a query.
 
