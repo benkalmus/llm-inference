@@ -18,6 +18,29 @@ import aiohttp
 from e2e import DEV_KEY, DEV_SECRET, DEV_URL, FakeSpeechServer, Harness, PROJECT, REPO
 
 BRIDGE_TOKEN = "test-bridge-token"
+WORKER_URL = "http://127.0.0.1:8770"
+
+
+async def wait_for_store_turns(room: str, timeout: float = 20.0) -> list[dict]:
+    """Poll the worker voice store until it holds both a user and an assistant
+    turn for the room, proving the store mirrors the live chat."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    f"{WORKER_URL}/v1/voice/turns", params={"chat_id": room, "limit": 50}
+                ) as response:
+                    if response.status == 200:
+                        body = await response.json()
+                        turns = body.get("turns", [])
+                        roles = {t.get("role") for t in turns}
+                        if "user" in roles and "assistant" in roles:
+                            return turns
+        except Exception:
+            pass
+        await asyncio.sleep(0.2)
+    raise TimeoutError(f"voice store never held user+assistant turns for room {room}")
 
 
 def read_wav_pcm_24k(path: Path) -> bytes:
@@ -219,6 +242,12 @@ async def run_bridge_scenario(clips_dir: Path, log_dir: Path, fake_speech: bool)
         task_result = await client.wait_response(task_start, "zebra", 90)
         result["task"] = task_result
         result["token"] = {"url": token_data["url"], "room": token_data["room"], "identity": token_data["identity"]}
+
+        # The store mirrors the chat: every spoken turn travelled
+        # Open WebUI -> LiveKit -> store, so it must now hold this room's turns.
+        turns = await wait_for_store_turns(room)
+        result["store_turns"] = len(turns)
+        result["store_roles"] = sorted({t.get("role") for t in turns})
     finally:
         if client is not None:
             await client.close()
