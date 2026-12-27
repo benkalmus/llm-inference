@@ -217,6 +217,9 @@ class OverlapRouter:
     """Routes user speech that overlaps agent speech instead of letting it interrupt."""
 
     MAX_ASIDES = 3
+    # Short utterances ("yes", "no", "okay", "uh-huh") are backchannels: they
+    # steer a live task but never stop the agent or force a reply of their own.
+    BACKCHANNEL_MAX_WORDS = 2
 
     def __init__(
         self, session: AgentSession, agent: "VoiceAgent", worker: WorkerClient, guard: EchoGuard
@@ -265,9 +268,16 @@ class OverlapRouter:
                     logger.warning("steer rejected chat task=%s", task_id, exc_info=True)
                 if accepted:
                     return
+            if self.is_backchannel(text):
+                # Backchannel: steer only, never queue an aside that would force
+                # a reply once the agent goes idle.
+                return
             self._queue_aside(text)
         except Exception:
             logger.warning("overlap routing failed", exc_info=True)
+
+    def is_backchannel(self, text: str) -> bool:
+        return self._agent_speaking and len(text.split()) <= self.BACKCHANNEL_MAX_WORDS
 
     def _queue_aside(self, text: str) -> None:
         # Drop the oldest when full so one stale entry can never block later asides.
@@ -315,7 +325,7 @@ async def publish_voice_events(room, queue: asyncio.Queue[dict]) -> None:
             logger.warning("voice event publish failed", exc_info=True)
 
 
-def register_voice_events(session: AgentSession, room, guard: EchoGuard) -> asyncio.Task:
+def register_voice_events(session: AgentSession, room, guard: EchoGuard, router: OverlapRouter) -> asyncio.Task:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     def emit(payload: dict) -> None:
@@ -338,6 +348,8 @@ def register_voice_events(session: AgentSession, room, guard: EchoGuard) -> asyn
                     return
                 if kind == "mixed":
                     text = remainder
+                if router.is_backchannel(text):
+                    return
                 emit({"type": "user_transcript", "text": text})
 
     def on_user_state(event) -> None:
@@ -387,7 +399,16 @@ def build_session(settings: Settings) -> AgentSession:
         stt=stt,
         llm=llm,
         tts=tts,
-        vad=silero.VAD.load(min_silence_duration=0.4),
+        # Brave noise threshold: 0.75 activation keeps background noise and
+        # single-word blips from registering as speech. Hysteresis is explicit
+        # (0.60 deactivation) so a voice that starts above 0.75 does not drop
+        # out on the first quiet frame. min_speech_duration stays at the 0.05
+        # default so short backchannels ("yes", "uh-huh") still register.
+        vad=silero.VAD.load(
+            min_silence_duration=0.4,
+            activation_threshold=0.75,
+            deactivation_threshold=0.60,
+        ),
         tool_handling=ASYNC_TOOL_HANDLING,
         aec_warmup_duration=1.0,
         turn_handling={
@@ -405,7 +426,7 @@ async def announce_dialog(session: AgentSession, prompt: str) -> None:
     """Speak an OMP dialog that needs a decision so the user can answer."""
     text = prompt.strip() or "OMP needs a decision."
     try:
-        await session.say(f"OMP needs a decision. {text}", allow_interruptions=True)
+        await session.say(f"OMP needs a decision. {text}")
     except RuntimeError:
         logger.warning("dialog announcement skipped")
 
@@ -418,12 +439,12 @@ async def announce_task_event(session: AgentSession, event: dict) -> None:
         if state == "completed":
             result = (task.get("result") or "").strip()
             await session.say(
-                f"The background task finished. {result}", allow_interruptions=True
+                f"The background task finished. {result}"
             )
         elif state == "failed":
             error = (task.get("error") or "").strip()
             await session.say(
-                f"The background task failed. {error}", allow_interruptions=True
+                f"The background task failed. {error}"
             )
     except RuntimeError:
         # Session not running yet, or AMD holding speech; drop the announcement.
@@ -469,8 +490,8 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
     agent = VoiceAgent(chat_id, worker, chat_ctx=seeded)
     session = build_session(settings)
     guard = EchoGuard(is_stop_command)
-    OverlapRouter(session, agent, worker, guard)  # subscribes overlap handlers to the session
-    publisher = register_voice_events(session, ctx.room, guard)
+    router = OverlapRouter(session, agent, worker, guard)  # subscribes overlap handlers to the session
+    publisher = register_voice_events(session, ctx.room, guard, router)
 
     @ctx.room.on("data_received")
     def on_task_event(packet) -> None:
@@ -512,12 +533,17 @@ async def entrypoint(ctx: JobContext, settings: Settings | None = None) -> None:
                 return
             if kind == "mixed":
                 text = remainder
-            track_append(role, text)
-            # The next user utterance answers a pending OMP dialog.
+            # A pending dialog answer wins over the backchannel filter: a short
+            # "yes" during the announcement must still reach the worker.
             if pending_dialog["id"]:
                 request_id = pending_dialog["id"]
                 pending_dialog["id"] = None
+                track_append(role, text)
                 asyncio.create_task(worker.answer_dialog(request_id, text))
+                return
+            if router.is_backchannel(text):
+                return
+            track_append(role, text)
 
     @session.on("close")
     def on_session_close(event) -> None:

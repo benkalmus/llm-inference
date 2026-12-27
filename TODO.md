@@ -36,6 +36,12 @@
   - Approach: run an audio tagging or captioning model on the dictation clip and inject a short text prefix next to the transcript, or route mic audio to an audio-capable model if one joins the stack.
   - Constraints: no extra GPU resident time while speech models are idle; keep it optional per client.
 
+## Voice session control and tool usage
+- [ ] Add a new-session option, session switching, and tool usage to the voice stack (`speech-omp-proxy` adapter/worker and the `livekit-omp` voice agent).
+  - New session: let the voice user start a fresh OMP session on request (spoken phrase or Open WebUI command) instead of always resuming the mapped session UUID; mint and persist a new UUID in `sessions.json` and relaunch OMP with `--session-id`.
+  - Session switching: list saved OMP sessions and switch the active voice conversation to another session (`switch_session`/`--resume`), updating the chat-id mapping so the next turn continues the chosen transcript.
+  - Tool usage: let voice turns actually drive OMP tools (`omp_task` for prior context, shell/file tools) and surface short spoken progress or result summaries without leaking tool output into the chat transcript.
+
 ---
 
 You are in a very good spot hardware-wise—your **RX 7900 XTX (24 GB VRAM, RDNA3 / `gfx1100`)** is actually right in the sweet spot for both **Qwen4-35B-A3B** (including fine-tunes like `Qwen4-35B-A3B-Unbound`) and **Inkling 2 Mini**. The main constraint to manage carefully is your **32 GB DDR4 RAM** (not your VRAM), and the fact that you’re on **AMD RDNA3**, which immediately rules out some NVIDIA-only formats.

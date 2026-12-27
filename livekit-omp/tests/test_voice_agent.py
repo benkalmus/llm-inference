@@ -202,16 +202,23 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.replies, 1)
         self.assertEqual(router._pending_asides, [])
 
+    async def test_backchannel_does_not_queue_aside(self) -> None:
+        session, _agent, _worker, router = self.make_router()
+        session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
+        session.emit("user_input_transcribed", type("E", (), {"is_final": True, "transcript": "uh-huh"})())
+        await asyncio.sleep(0)
+        self.assertEqual(router._pending_asides, [])
+
     async def test_overflow_drops_oldest_aside(self) -> None:
         session, _agent, _worker, router = self.make_router()
         session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
-        for text in ("one", "two", "three", "four"):
+        for text in ("first aside text", "second aside text", "third aside text", "fourth aside text"):
             session.emit(
                 "user_input_transcribed",
                 type("E", (), {"is_final": True, "transcript": text})(),
             )
             await asyncio.sleep(0)
-        self.assertEqual(router._pending_asides, ["two", "three", "four"])
+        self.assertEqual(router._pending_asides, ["second aside text", "third aside text", "fourth aside text"])
 
 
 class EchoGuardTests(unittest.TestCase):
