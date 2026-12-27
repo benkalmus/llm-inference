@@ -3,6 +3,8 @@
 Research report, 2026-12-21. Scope: this repo (`~/repos/llm-inference`), the omp configuration under `~/repos/omp-config/omp/.omp/**`, and the host hardware.
 
 > Naming update (2026-12-26): the Strata Qwen4 model ID is `qwen4-unbound-strata` (alias `qwen4-35b-a3b-balanced`); the Strata config's `model_name` remains `qwen4-35b-a3b-balanced` for build recognition. References below to `qwen4-unbound-strata` match the current ID.
+>
+> Stack update (2026-12-26): both `qwen4-unbound-*` entries were updated from Unbound v1.1 to v2.0 and a Strata-only `qwen4-swift-strata` test entry (Swift GSQ-RCO IQ3_S) was added. See [`docs/qwen4-loop-research.md`](qwen4-loop-research.md) and [`docs/RUNNING.md`](RUNNING.md). References to v1.1 below describe the earlier state.
 
 **Bottom line.** On a 24 GB RX 7900 XTX with 32 GB RAM, the best local coding model is **Qwen4-35B-A3B** (already on disk in Unbound v1.1 form). It is genuinely useful and much cheaper than cloud APIs, but it is **not** at frontier level on the hardest agentic coding benchmarks: independent Artificial Analysis runs put it at **21.2% on Terminal-Bench 4.1** and **16.1% on FrontierCode-AA 2.0**, against **59.1–66.2%** and **44.4–48.8%** for current cloud frontier models ([Hearthscale, 2026-12-16](https://hearthscale.com/blog/local-llm-for-coding)). The practical way to get "close to frontier" is a **local-first stack with mechanical-check escalation**: run Qwen4 locally for the bulk of work, gate every result with tests/build/lint, and escalate only the hard tail to a frontier model. The second-best local model, Qwen3.8 27B, is the dense fallback; Inkling 2 Mini / Tess 4.5 are the fast agent/reasoning alternatives.
 

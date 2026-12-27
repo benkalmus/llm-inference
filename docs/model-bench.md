@@ -25,6 +25,7 @@ Vision/text twins were not compared (per request); the canonical non-`-text` ent
 | qwen3.5-4b-advisor | llama.cpp Vulkan master | 3.64 | 4689.4 | 168.7 | none | 5.5 |
 
 Notes:
+- **Qwen4 model versions:** these measurements were taken with Unbound v1.1 on 2026-12-26. Later that day both `qwen4-unbound-*` entries were repointed to Unbound v2.0 and `qwen4-swift-strata` was added; its rows are not in this table yet.
 - These numbers are prefill/decode at ~4K context. Long-context prefill and decode are slower:
   earlier requests measured 424 prompt tok/s and 9.9 decode tok/s for `muse-glimmer-1.5-strata`
   at ~254K tokens, and 3398.7 prompt tok/s and 126.7 decode tok/s for `qwen4-unbound-strata`

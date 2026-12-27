@@ -303,8 +303,9 @@ Active setup on `cachyos` (RX 7900 XTX, 24 GB VRAM, 32 GB RAM). `llama-swap` lis
 
 | Model ID | Backend | Quant / pack | Context | Notes |
 | --- | --- | --- | --- | --- |
-| `qwen4-unbound-strata` | Strata main engine | Balanced + `PLE-Q4` + MTP | 317,440 | Primary omp/OpenCode model; text only. Alias `qwen4-35b-a3b-balanced`. Strata config sets `--vram-reserve-mib 3600` so TTS/STT fit alongside (21.74 GB used). Config: `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json`. |
-| `qwen4-unbound-llamacpp` | llama.cpp Vulkan master | `RCO-IQ3_S` + `PLE-Q4` + MTP | 393,216 | Alias `qwen4-llamacpp`. `--no-mmproj-offload` (CPU projector) leaves 2.93 GB free for TTS/STT. |
+| `qwen4-unbound-strata` | Strata main engine | Unbound **v2.0** `Balanced` + `PLE-Q4` + MTP | 317,440 | Primary omp/OpenCode model; text only. Alias `qwen4-35b-a3b-balanced`. Strata config sets `--vram-reserve-mib 3600` so TTS/STT fit alongside (21.74 GB used). Sampling: `presence_penalty 0.0`, `repeat_penalty 1.0`. Config: `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-balanced.json`. |
+| `qwen4-unbound-llamacpp` | llama.cpp Vulkan master | Unbound **v2.0** `RCO-IQ3_S` + paired IQ4_NL engram + v2.0 mmproj + MTP | 393,216 | Alias `qwen4-llamacpp`. `--no-mmproj-offload` (CPU projector) leaves 2.93 GB free for TTS/STT. Sampling: `presence-penalty 0.0`, `repeat-penalty 1.0`. |
+| `qwen4-swift-strata` | Strata q4_lite HIP | Swift `GSQ-RCO-IQ3_S` + IQ4_NL engram + `blk.40` MTP | 262,144 | Test entry; text only. Alias `qwen4-swift`. `--vram-reserve-mib 3600`; config `/mnt/ct-nvme/strata/config/llama-swap-qwen4-35b-a3b-swift.json`. |
 | `inkling2mini-llamacpp` | llama.cpp Vulkan master | `UD-Q4_K_M` + `dspark-Q8_0` | 204,800 | Alias `inkling2mini`; mmproj runs on CPU. |
 | `inkling2mini-strata` | Strata | `SQ-20` + DFlash2 | 393,216 | |
 | `tess-4.5-llamacpp` | llama.cpp Vulkan master | `IQ4_XS` + DSpark | 262,144 | Alias `tess-llamacpp`. |
@@ -374,4 +375,5 @@ cd /home/benkalmus/repos/opencode-config && make verify
 - **Backend contexts differ.** The primary Strata Qwen4 model is 317,440 tokens; `qwen4-unbound-llamacpp` is 393,216. Client limits in omp, OpenCode, and `magic-context` must match the model ID they point at.
 - **Keepalive is a proxy, not a model check.** It holds a sleep inhibitor whenever any matching process exists, including an explicitly loaded `llama-server` for Flint or a matrix fixture. `llama-swap` keeps processes alive for the idle TTL, so the system stays awake until that TTL expires.
 - **PolyStrata is experimental here.** `flint-1.1-polystrata` expects the local `PolyStrata/` checkout, its virtualenv, and `/home/benkalmus/repos/llm-inference/PolyStrata/terminal/strata-flint-ud-q3_k_xl.json`; it is not part of the main model clients.
+- **Qwen4 looping and sampling.** Qwen4-35B-A3B loops on long agent sessions across stock, Unbound, Swift and quantized builds; see [`docs/qwen4-loop-research.md`](qwen4-loop-research.md). Both Unbound entries now use the upstream thinking-mode sampling defaults (`temperature 1.0`, `top_p 0.95`, `top_k 20`, `min_p 0.0`, `presence_penalty 0.0`, `repetition_penalty 1.0`). The quickest mitigations from user reports are a lower context cap, `--repeat-penalty 1.05`, a reasoning budget, and a harness loop guard.
 - **Local model safety.** The configured Qwen4 Unbound weights are uncensored and the API has no authentication. Keep the port private and do not expose the model to untrusted users.
