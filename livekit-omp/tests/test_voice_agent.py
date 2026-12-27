@@ -382,7 +382,7 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(worker.steered, [("task-1", "focus on python")])
         self.assertEqual(session.interrupted, [])
 
-    async def test_topic_change_during_task_interrupts(self) -> None:
+    async def test_topic_change_during_task_queues_aside(self) -> None:
         session, agent, worker, router = self.make_router()
         agent._active_task_id = "task-1"
         session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
@@ -391,7 +391,7 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
             type("E", (), {"is_final": True, "transcript": "actually tell me about the weather"})(),
         )
         await asyncio.sleep(0)
-        self.assertEqual(session.interrupted, [True])
+        self.assertEqual(session.interrupted, [])
         self.assertEqual(worker.steered, [])
         self.assertEqual(router._pending_asides, ["actually tell me about the weather"])
 
@@ -425,7 +425,7 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(router._pending_asides, [])
         self.assertEqual(session.interrupted, [])
 
-    async def test_topic_change_interrupts(self) -> None:
+    async def test_topic_change_queues_aside(self) -> None:
         session, _agent, _worker, router = self.make_router()
         session.emit("agent_state_changed", type("E", (), {"new_state": "speaking"})())
         session.emit(
@@ -433,7 +433,7 @@ class OverlapRouterTests(unittest.IsolatedAsyncioTestCase):
             type("E", (), {"is_final": True, "transcript": "actually tell me about the weather"})(),
         )
         await asyncio.sleep(0)
-        self.assertEqual(session.interrupted, [True])
+        self.assertEqual(session.interrupted, [])
         self.assertEqual(router._pending_asides, ["actually tell me about the weather"])
 
     async def test_overflow_drops_oldest_aside(self) -> None:

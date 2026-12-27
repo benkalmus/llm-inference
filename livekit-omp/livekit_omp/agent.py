@@ -338,7 +338,7 @@ class OverlapRouter:
     # steer a live task but never stop the agent or force a reply of their own.
     BACKCHANNEL_MAX_WORDS = 2
     # Utterances this short steer a live task; longer ones are topic changes
-    # that interrupt even while a task runs.
+    # that queue an aside and are answered once the session goes idle.
     STEER_MAX_WORDS = 5
 
     def __init__(
@@ -374,6 +374,7 @@ class OverlapRouter:
     async def _route_user_speech(self, text: str) -> None:
         try:
             if is_stop_command(text):
+                logger.info("router: stop command, force interrupt")
                 # Interruption is disabled session-wide, so the handle refuses a
                 # soft interrupt; force is the only way a stop keyword cuts in.
                 await self._session.interrupt(force=True)
@@ -386,17 +387,22 @@ class OverlapRouter:
                 except WorkerError:
                     logger.warning("steer rejected chat task=%s", task_id, exc_info=True)
                 if accepted:
+                    logger.info("router: steered to task %s", task_id)
                     return
+                logger.info("router: steer rejected, falling through")
             if self.is_backchannel(text):
+                logger.info("router: backchannel, no interrupt")
                 # Backchannel: steer only, never queue an aside that would force
                 # a reply once the agent goes idle.
                 return
-            # A real interjection (topic change) cuts the agent off; the aside
-            # is still answered once the session goes idle. Flush directly from
-            # the router: the framework commits the user item before this async
-            # task queues the aside, so the conversation-item event races and
-            # would never match.
-            await self._session.interrupt(force=True)
+            # A real interjection does NOT cut the agent off: force-interrupting
+            # here cancels the in-flight generation and commits its partial text,
+            # truncating the sentence. Queue the aside instead and answer it once
+            # the session goes idle, so the agent finishes its current sentence.
+            # Flush directly from the router: the framework commits the user item
+            # before this async task queues the aside, so the conversation-item
+            # event races and would never match.
+            logger.info("router: interjection, queue aside")
             self._queue_aside(text)
             asyncio.create_task(self._flush_asides(text))
         except Exception:
@@ -414,9 +420,9 @@ class OverlapRouter:
     async def _flush_asides(self, text: str) -> None:
         # The framework commits the aside and skips its reply; answer once the
         # session is idle and the aside is still the most recent user message.
-        # An assistant item committed after the interrupt (the story that was
-        # cut off mid-speech) must not block the answer, so compare against the
-        # last user item rather than the absolute last item.
+        # An assistant item committed after the user item (the turn that
+        # finished while the user was speaking) must not block the answer, so
+        # compare against the last user item rather than the absolute last item.
         await self._session.wait_for_idle()
         if text in self._pending_asides:
             self._pending_asides.remove(text)
